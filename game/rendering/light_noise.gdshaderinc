@@ -24,15 +24,24 @@ float hash21(vec2 p) {
 	return fract((q.x + q.y) * q.z);
 }
 
-float noise2(vec2 p) {
-#ifdef MOBILE_TERRAIN
-	// 小屏地面用已有的连续云影图取明暗。只影响光照，不改变原图或动画相位。
-	return textureLod(cloud_noise,p*vec2(.089,.081),0.).r;
-#else
+float value_noise(vec2 p) {
 	vec2 f = fract(p);
 	f *= f * (3.0 - 2.0 * f);
 	vec2 i = floor(p);
 	return mix(mix(hash21(i), hash21(i + vec2(1,0)), f.x),
 		mix(hash21(i + vec2(0,1)), hash21(i + 1.0), f.x), f.y);
+}
+
+float noise2(vec2 p) {
+#ifdef MOBILE_TERRAIN
+	// 手机路径不用运行时生成的 cloud_noise 纹理取明暗：旧版 iOS 的 GLES
+	// 驱动采样该纹理会出错，城内水面波光会被放大成条纹块。改用与桌面
+	// 相同的数学值噪声；尺度按原纹理换算（uv 系数 × 256 × FastNoiseLite
+	// 频率 0.019），两层叠加近似原 4 层分形，波光疏密与原来接近。
+	vec2 q = p * vec2(0.433, 0.394);
+	float v = (value_noise(q) + 0.48 * value_noise(q * 2.07 + 13.7)) / 1.48;
+	return clamp(0.5 + (v - 0.5) * 1.15, 0.0, 1.0);
+#else
+	return value_noise(p);
 #endif
 }
