@@ -25,7 +25,7 @@ var radii: Array[float] = [1., 1., 1.]
 
 static func safe_area(window: Vector2i) -> Rect2:
 	var margin := Vector2i.ZERO
-	if OS.has_feature("android"):
+	if OS.has_feature("android") or OS.has_feature("ios"):
 		var area := DisplayServer.get_display_safe_area().intersection(Rect2i(Vector2i.ZERO, window))
 		if area.has_area():
 			margin = area.position.max(window - area.end).min(window / 4)
@@ -129,4 +129,4 @@ func _nearest_free(index: int, limit: Rect2) -> Vector2:
 
 
 static func phone_view() -> bool:
-	return OS.has_feature("android") or (OS.is_debug_build() and "--phone-view" in OS.get_cmdline_user_args())
+	return OS.has_feature("android") or OS.has_feature("ios") or (OS.is_debug_build() and "--phone-view" in OS.get_cmdline_user_args())
