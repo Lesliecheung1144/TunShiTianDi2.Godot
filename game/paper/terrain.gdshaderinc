@@ -10,9 +10,17 @@ ivec3 scenery(vec2 p) {
 	return tile;
 }
 bool is_water(ivec3 v){return v.z>0;}
+#ifdef MOBILE_TERRAIN
+// 手机路径已裁掉 cloud_noise sampler，canvas 占位前只剩 7 个 sampler；
+// 把 art 提前声明补足 8 个，否则 art 会落到画布法线槽（第 10 个），
+// 地面读到默认法线贴图整片变紫。桌面路径 cloud_noise 还在，保持原序。
+uniform sampler2D art : filter_linear,repeat_disable;
+#endif
 #include "res://game/rendering/canvas_units.gdshaderinc"
+#ifndef MOBILE_TERRAIN
 // 普通像素仍由 texelFetch 精确读取，只有手机透视面在像素交界处用线性采样。
 uniform sampler2D art : filter_linear,repeat_disable;
+#endif
 uniform int phase;
 uniform bool temple;
 uniform bool court;

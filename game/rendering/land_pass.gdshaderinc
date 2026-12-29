@@ -17,12 +17,14 @@ uniform sampler2D shades : filter_linear,repeat_disable;
 uniform sampler2D shades : filter_linear_mipmap,repeat_disable;
 #endif
 #ifdef MOBILE_TERRAIN
+// 手机路径已裁掉 cloud_noise/fire_field，canvas 占位前只有 7 个 sampler；
+// 把 reflection 提前声明补足 8 个，否则它会落到画布法线槽（第 10 个），
+// 正俯视水面倒影读到默认法线贴图出现鳞纹。关 mipmap 理由同 shades。
+uniform sampler2D reflection : filter_linear,repeat_disable;
 #include "canvas_units.gdshaderinc"
 #endif
 #include "res://game/paper/sun.gdshaderinc"
-#ifdef MOBILE_TERRAIN
-uniform sampler2D reflection : filter_linear,repeat_disable;
-#else
+#ifndef MOBILE_TERRAIN
 uniform sampler2D reflection : filter_linear_mipmap,repeat_disable;
 #endif
 #ifndef MOBILE_TERRAIN
