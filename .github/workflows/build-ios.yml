@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   build-ios:
-    runs-on: macos-latest
+    runs-on: macos26-intel
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -41,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p godot
-          curl -fL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_macos.arm64.zip"
+          curl -fL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_macos.x86_64.zip"
           unzip -q -o /tmp/godot.zip -d godot
           GODOT_BIN="godot/Godot.app/Contents/MacOS/Godot"
           chmod +x "$GODOT_BIN"
