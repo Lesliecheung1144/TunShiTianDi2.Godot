@@ -1,3 +1,4 @@
+// fix2：手机路径云影与水面明暗均改数学噪声，不再采样 cloud_noise。
 #ifndef MOBILE_TERRAIN
 uniform sampler2D cloud_noise : filter_linear, repeat_enable;
 #endif
