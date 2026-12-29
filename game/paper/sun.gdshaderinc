@@ -26,18 +26,26 @@ float face_tone(float tone){
 uniform float center;
 uniform vec2 explorer;
 // 从同一幅火源图取不同半径的辐照。火焰贴近墙根时，越往上照度越低。
+#ifndef NO_FIRE_FIELD
 uniform sampler2D fire_field:filter_linear_mipmap,repeat_disable;
 float field_heat(vec2 p,float lod){
 	vec2 uv=p*16./vec2(textureSize(fire_field,0));
 	return textureLod(fire_field,uv,lod).r;
 }
+#endif
 vec3 burn_light(vec3 lit,vec2 point,float z) {
+#ifdef NO_FIRE_FIELD
+	// 手机正俯视地面不接野火贴图（fire_lit 在该路径恒为 false），
+	// 裁掉这个 sampler，给旧版 iOS GLES 驱动减负。
+	return lit;
+#else
 	float near=field_heat(point,4.14);
 	float far=field_heat(point,5.62);
 	float flicker=.93+.14*sin(9.7*time_s+point.x*3.2+point.y*1.72)+.095*sin(16.3*time_s-point.y*4.32);
 	float glow=(near*1.43+far*.69)*flicker*exp(-.37*z);
 	vec3 c=lit*mix(vec3(.79,.75,.80),vec3(.97,.60,.44),clamp(glow,0.,1.));
 	return c+vec3(1.,.372,.047)*glow*(vec3(.19+.23*evening)+lit*.75);
+#endif
 }
 vec3 light_at(vec3 c,vec2 point,float z,float fog,float lamp) {
 	if(cave){

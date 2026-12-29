@@ -9,12 +9,22 @@ uniform vec2 fire_centers[16];
 uniform sampler2D layers : filter_nearest, repeat_disable;
 uniform sampler2D shadow_map : filter_linear, repeat_disable;
 uniform vec2 shadow_origin;
+#ifdef MOBILE_TERRAIN
+// 手机路径关 mipmap：运行时 NPOT 纹理带 mipmap 采样在旧版 iOS GLES
+// 驱动上不可靠，遮罩略糊几乎无感。
+uniform sampler2D shades : filter_linear,repeat_disable;
+#else
 uniform sampler2D shades : filter_linear_mipmap,repeat_disable;
+#endif
 #ifdef MOBILE_TERRAIN
 #include "canvas_units.gdshaderinc"
 #endif
 #include "res://game/paper/sun.gdshaderinc"
+#ifdef MOBILE_TERRAIN
+uniform sampler2D reflection : filter_linear,repeat_disable;
+#else
 uniform sampler2D reflection : filter_linear_mipmap,repeat_disable;
+#endif
 #ifndef MOBILE_TERRAIN
 uniform sampler2D slope_map : filter_linear,repeat_disable;
 #endif
