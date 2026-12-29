@@ -1,1 +1,147 @@
+name: Build iOS unsigned IPA
 
+"on":
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'game/**'
+      - 'data/**'
+      - 'assets/**'
+      - 'export_presets.cfg'
+      - 'project.godot'
+      - '.github/workflows/build-ios.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate iOS icons
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pillow
+          python3 tools/make_ios_icons.py
+          ls game/launcher/ios_icons/
+
+      - name: Download Godot 4.8 macOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p godot
+          curl -fL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_macos.arm64.zip"
+          unzip -q -o /tmp/godot.zip -d godot
+          GODOT_BIN="godot/Godot.app/Contents/MacOS/Godot"
+          chmod +x "$GODOT_BIN"
+          ls -la godot
+          "$GODOT_BIN" --version
+
+      - name: Download and install export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL -o /tmp/templates.tpz "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz"
+          rm -rf /tmp/templates_extract
+          mkdir -p /tmp/templates_extract
+          unzip -q -o /tmp/templates.tpz -d /tmp/templates_extract
+          TARGET_DIR="$HOME/Library/Application Support/Godot/export_templates/4.8.stable"
+          mkdir -p "$TARGET_DIR"
+          if [ -d "/tmp/templates_extract/templates" ]; then
+            cp -R /tmp/templates_extract/templates/. "$TARGET_DIR/"
+          else
+            cp -R /tmp/templates_extract/. "$TARGET_DIR/"
+          fi
+          ls -la "$TARGET_DIR"
+
+      - name: Print tool versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          godot/Godot.app/Contents/MacOS/Godot --version
+          xcodebuild -version
+
+      - name: Import project
+        shell: bash
+        run: |
+          set -uo pipefail
+          godot/Godot.app/Contents/MacOS/Godot --headless --editor --import --path . || true
+          if [ ! -d ".godot/imported" ]; then
+            echo "ERROR: .godot/imported not found after import" >&2
+            exit 1
+          fi
+          ls -la .godot
+
+      - name: Export Xcode project
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/ios
+          godot/Godot.app/Contents/MacOS/Godot --headless --path . --export-release "iOS" "build/ios/TunShiTianDi2.xcodeproj"
+          ls -la build/ios
+          if [ ! -d "build/ios/TunShiTianDi2.xcodeproj" ]; then
+            echo "ERROR: build/ios/TunShiTianDi2.xcodeproj not generated" >&2
+            exit 1
+          fi
+
+      - name: Resolve Xcode scheme
+        shell: bash
+        run: |
+          set -euo pipefail
+          SCHEME=$(xcodebuild -list -project build/ios/TunShiTianDi2.xcodeproj -json | python3 -c 'import sys, json; d=json.load(sys.stdin); p=d["project"]; s=p.get("schemes") or []; print(s[0] if s else "")')
+          if [ -z "$SCHEME" ]; then
+            echo "ERROR: no scheme found" >&2
+            exit 1
+          fi
+          echo "SCHEME=$SCHEME" >> "$GITHUB_ENV"
+          echo "Resolved scheme: $SCHEME"
+
+      - name: Archive unsigned build
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project build/ios/TunShiTianDi2.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/ios/App.xcarchive \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/ios/Payload
+          cp -R build/ios/App.xcarchive/Products/Applications/*.app build/ios/Payload/
+          cd build/ios
+          rm -f ../TunShiTianDi2-unsigned.ipa
+          zip -r -q ../TunShiTianDi2-unsigned.ipa Payload
+          cd ../..
+          ls -lh build/TunShiTianDi2-unsigned.ipa
+          unzip -l build/TunShiTianDi2-unsigned.ipa | head -30
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TunShiTianDi2-unsigned-ipa
+          path: build/TunShiTianDi2-unsigned.ipa
+          retention-days: 30
+          if-no-files-found: error
