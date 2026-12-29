@@ -772,11 +772,11 @@ func refresh() -> void:
 	_update_camera(anchor, view_size, scale_factor, focus)
 	if use_stage or (depth.visible and lit):
 		_ensure_layout(entry)
-	if entry.kind == 0:
-		var surface: ShaderMaterial = paper.backdrop.material if use_stage else mat
-		surface.set_shader_parameter(
-			"water_offset", fposmod(elapsed, WORLD_WATER_PERIOD) / WORLD_WATER_PERIOD
-		)
+	# fix4：手机全场景水面走 water_tile，water_offset 不再只限大地图。
+	var water_phase := fposmod(elapsed, WORLD_WATER_PERIOD) / WORLD_WATER_PERIOD
+	mat.set_shader_parameter("water_offset", water_phase)
+	if paper.backdrop.material:
+		paper.backdrop.material.set_shader_parameter("water_offset", water_phase)
 	if mobile_world:
 		var pitch := zoom if not use_stage and !overview and layer_view == 0 else 0.
 		var grove := int(entry.bank) == 7 and paper.all_items.size() >= 100

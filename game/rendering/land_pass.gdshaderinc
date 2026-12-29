@@ -22,6 +22,9 @@ uniform sampler2D shades : filter_linear_mipmap,repeat_disable;
 // 正俯视水面倒影读到默认法线贴图出现鳞纹。关 mipmap 理由同 shades。
 uniform sampler2D reflection : filter_linear,repeat_disable;
 #include "canvas_units.gdshaderinc"
+// fix4：占位之后追加 water_tile，水面走城外同款纯公式；
+// reflection 只供诊断条与大地图水深查询，不再作倒影采样。
+uniform sampler2D water_tile : filter_linear_mipmap,repeat_enable;
 #endif
 #include "res://game/paper/sun.gdshaderinc"
 #ifndef MOBILE_TERRAIN
@@ -48,7 +51,11 @@ vec3 pix(int id, vec2 p){
  // 宫殿中段同民居共用 14 号瓦，在真彩图集中单独配金色。
  if(city && !custom_paint && id==20 && cell(p-vec2(0.,16.)).z==3)id=254;
  ivec2 uv=ivec2(id%16,id/16)*16+ivec2(mod(floor(p),16.));
+#ifdef MOBILE_TERRAIN
+ return texelFetch(painted,uv,0).rgb;
+#else
  return map_ink(painted,uv,phase);
+#endif
 }
 // 同一原图分成前景和地面。按像素记录脚线、补地用的图块和投影高度。
 ivec3 layer_at(int tile,vec2 p){
@@ -255,7 +262,12 @@ void fragment(){
   int object=surface_id(profile);
   bool ground=object==0 || object==BRIDGE;
   vec3 mask=vec3(0.);
+#ifdef MOBILE_TERRAIN
+  // fix4：砍 shades/shadow_map 遮罩，mask 恒零（shades 只供诊断条）。
+  if(false){
+#else
   if(ground){
+#endif
    if(streamed){
     vec2 uv=(ground_p-shadow_origin)/vec2(textureSize(shadow_map,0));
     mask.rg=textureLod(shadow_map,uv,0.).rg;
@@ -336,6 +348,21 @@ void fragment(){
 #endif
  if((backdrop_tile<0 && m.x<0) || ((kind==4 || kind==8) && m.x==8))c=vec3(0.);
  if(fill==-2)c=vec3(.09,.12,.16)+vec3(.04)*mod(floor(p.x/8.)+floor(p.y/8.),2.);
+#ifdef MOBILE_TERRAIN
+ // fix4 诊断条（左上角，高约28屏幕像素，四块各约72像素宽）：
+ // 1 reflection 原始采样 2 shades 原始采样 3 painted 原图水格原始像素 4 grid 格数据。
+ // 旧系统截图若某块花/紫/条纹，即该纹理读取异常。正式版删除本段。
+ vec2 diag=FRAGCOORD.xy*scene_pixel;
+ if(diag.y<28. && diag.x<288.){
+  int blk=int(diag.x/72.);
+  vec3 d=vec3(0.);
+  if(blk==0)d=textureLod(reflection,vec2(.5),0.).rgb;
+  else if(blk==1)d=textureLod(shades,vec2(.5),0.).rgb;
+  else if(blk==2)d=texelFetch(painted,ivec2(8,88),0).rgb;
+  else d=texelFetch(grid,textureSize(grid,0)/2,0).rgb;
+  c=d;
+ }
+#endif
  COLOR=vec4(c,1.);
 }
 

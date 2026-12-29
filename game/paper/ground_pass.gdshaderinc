@@ -11,6 +11,9 @@
 // 取原始树叶的两档明暗，近处保留枝叶簇的朝向，远处只保留整片林缘的明暗。
 // 只改变受光，不使纹理或树梢随镜头、时间偏移。
 float canopy_light(vec2 at,float level){
+#ifdef MOBILE_TERRAIN
+	return 1.;
+#endif
 	vec2 foliage_uv=(floor(at*16.)+.5)/16./world_size;
 	vec2 dir=vec2(.19,.16)/world_size;
 	vec4 front=textureLod(shades,foliage_uv+dir,0.);
@@ -115,11 +118,15 @@ void fragment(){
 	vec2 px=floor(p*36.)/36.;
 	float blur=dof*smoothstep(4.3,13.,-dy);
 	vec3 mask=vec3(0.);
+#ifdef MOBILE_TERRAIN
+	// fix4：砍 shadow_map/shades 遮罩，mask 恒零。
+#elif defined(VIEW_WORLD) || defined(VIEW_CAVE) || defined(VIEW_CLIFF) || defined(VIEW_GROVE)
 	if(streamed){
 		vec2 shadow_uv=(p*16.-shadow_origin)/vec2(textureSize(shadow_map,0));
 		if(!upright && (z<=0. || deck) && all(greaterThan(shadow_uv,vec2(0.))) && all(lessThan(shadow_uv,vec2(1.))))
 			mask.rg=texture(shadow_map,shadow_uv).rg;
 	}else if(cliff==0)mask=ground_shadows(p);
+#endif
 	float f=noise2(px*vec2(.70,.65));
 	float grain=noise2(px*3.1);
 	float fire=0.;
@@ -178,12 +185,14 @@ void fragment(){
 			float under=tree_base(tree)?.71+.24*smoothstep(.0,.32,level):canopy_light(p,level);
 			slope*=mix(1.,under,fx);
 		}else if(kind==5 && fx>.5 && z<=0. && inside(p)){
+#ifndef MOBILE_TERRAIN
 			// 树冠软投影与枝根接触影分开取样。以树干下半部的实际轮廓压住草地。
 			float ao=textureLod(shades,(p-vec2(.29,.31))/world_size,1.32).a;
 			float root=textureLod(shades,(p-vec2(.025,.28))/world_size,.18).b;
 			float base=textureLod(shades,(p-vec2(.14,.49))/world_size,.68).b;
 			mask.r=max(mask.r,max(ao*.87,base*1.14));
 			mask.g=max(mask.g,min(1.,root*1.19+base*.72));
+#endif
 		}
 #endif
 		// 原始火色的底层仍在地面上，只压低火区余烬，草地散点和边界不变。
@@ -210,5 +219,20 @@ void fragment(){
 		if(!indoor)col*=ground_gain(blur,f,grain);
 	}
 	col=ground_color(col,p,r,z,dy,slope,mask,fire);
+#ifdef MOBILE_TERRAIN
+	// fix4 诊断条（左上角，高约28屏幕像素，四块各约72像素宽）：
+	// 1 shades 原始采样 2 art 原图水格原始像素 3 plan_grid 格数据 4 water_tile。
+	// 旧系统截图若某块花/紫/条纹，即该纹理读取异常。正式版删除本段。
+	vec2 diag=FRAGCOORD.xy*scene_pixel;
+	if(diag.y<28. && diag.x<288.){
+		int blk=int(diag.x/72.);
+		vec3 d=vec3(0.);
+		if(blk==0)d=textureLod(shades,vec2(.5),0.).rgb;
+		else if(blk==1)d=texelFetch(art,ivec2(8,88),0).rgb;
+		else if(blk==2)d=texelFetch(plan_grid,textureSize(plan_grid,0)/2,0).rgb;
+		else d=textureLod(water_tile,vec2(.5),0.).rgb;
+		col=d;
+	}
+#endif
 	COLOR=vec4(blank?vec3(0.):col,1.);
 }

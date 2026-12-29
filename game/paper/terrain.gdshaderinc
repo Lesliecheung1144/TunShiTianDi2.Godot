@@ -33,7 +33,12 @@ uniform vec2 fire_centers[16];
 
 #include "res://game/rendering/map_motion.gdshaderinc"
 vec3 pixel(int id,vec2 p) {
+#ifdef MOBILE_TERRAIN
+	// fix4：砍 map_ink alpha 调色板动画取色，只读原图底色。
+	return texelFetch(art,texel(max(id,0),p),0).rgb;
+#else
 	return map_ink(art,texel(max(id,0),p),phase);
+#endif
 }
 #include "water_ids.gdshaderinc"
 #ifdef MOBILE_TERRAIN

@@ -1,9 +1,12 @@
-uniform sampler2D shades : filter_linear_mipmap, repeat_disable;
-#if defined(MOBILE_TERRAIN) && defined(VIEW_WORLD)
-// 手机大地图没有房屋倒影。这一槽只给独立的原图水格，过滤时可以跨格循环。
+#ifdef MOBILE_TERRAIN
+// fix4 兼容简化：手机路径 shades 关 mipmap 且只供诊断条采样，遮罩置零；
+// reflection 槽改给独立原图水格 water_tile（与城外大地图同款，16×16
+// 标准尺寸），城内水面不再读房屋倒影图。槽位顺序不变，占位仍落 8/9。
+uniform sampler2D shades : filter_linear, repeat_disable;
 #define PROJECTED_WATER
 uniform sampler2D water_tile : filter_linear_mipmap, repeat_enable;
 #else
+uniform sampler2D shades : filter_linear_mipmap, repeat_disable;
 uniform sampler2D reflection : filter_linear_mipmap, repeat_disable;
 #endif
 uniform vec4 mirror_bounds[16];
@@ -37,6 +40,10 @@ vec3 projected_pixel(int id,vec2 p,vec2 ray,float denom){
 		vec2 sample_center=start+clamp(at,vec2(.5),vec2(15.5));
 		// 静态区域仍用硬件双线性。动态像素先在原格内查色，再按相同权重插值。
 		vec4 tex=textureLod(art,sample_center/vec2(textureSize(art,0)),0.);
+#ifdef MOBILE_TERRAIN
+		// fix4：砍 map_ink alpha 调色板动画取色，只用原图底色。
+		return tex.rgb;
+#endif
 		if(phase<=0 || tex.a>=1. || textureSize(art,0).y==256) return tex.rgb;
 		vec2 motion_q=sample_center-.5;
 		ivec2 motion_lo=ivec2(floor(motion_q)), motion_hi=min(motion_lo+ivec2(1),ivec2(start)+ivec2(15));
@@ -50,6 +57,10 @@ vec3 projected_pixel(int id,vec2 p,vec2 ray,float denom){
 
 // 取景范围外的地面没有投影。室内外共用同样的三档纹理采样。
 vec3 ground_shadows(vec2 p){
+#ifdef MOBILE_TERRAIN
+	// fix4：砍 shades 软阴影遮罩（textureLod 读 NPOT mipmap 疑似旧 iOS 病根）。
+	return vec3(0.);
+#endif
 	if(!inside(p))return vec3(0.);
 	vec3 mask=textureLod(shades,p/world_size,1.35).rgb;
 	mask.g=textureLod(shades,p/world_size,.45).g;

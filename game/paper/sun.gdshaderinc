@@ -30,7 +30,11 @@ uniform vec2 explorer;
 uniform sampler2D fire_field:filter_linear_mipmap,repeat_disable;
 float field_heat(vec2 p,float lod){
 	vec2 uv=p*16./vec2(textureSize(fire_field,0));
+#ifdef MOBILE_TERRAIN
+	return textureLod(fire_field,uv,0.).r;
+#else
 	return textureLod(fire_field,uv,lod).r;
+#endif
 }
 #endif
 vec3 burn_light(vec3 lit,vec2 point,float z) {
@@ -61,7 +65,11 @@ vec3 light_at(vec3 c,vec2 point,float z,float fog,float lamp) {
 #else
 	if(indoor)return room_light(c,point,z);
 #endif
+#ifdef MOBILE_TERRAIN
+	float clouds = 0.0;
+#else
 	float clouds = cloud_cover((point-vec2(.49,.215)*z)*16.0,time_s);
+#endif
 	vec3 sunny = vec3(1.14,1.065,.94);
 	vec3 twilight = vec3(.55,.56,.73);
 	vec3 lighting = mix(sunny,twilight,evening)*mix(vec3(1.),vec3(.69,.78,.92),.68*clouds);

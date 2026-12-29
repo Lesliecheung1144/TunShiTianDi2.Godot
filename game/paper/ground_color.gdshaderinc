@@ -58,6 +58,17 @@ vec3 river(vec2 p,vec2 bank_uv,float t,out float fire) {
 	bool open_sea=kind==0 || fleet;
 	vec3 src;
 	float crest;
+#ifdef MOBILE_TERRAIN
+	// fix4：所有场景水面统一走城外同款 water_tile 纯公式，
+	// 不再读 reflection 倒影图、不走 map_ink 调色板动画取色。
+#ifdef PROJECTED_WATER
+	vec4 sample_color=world_water(p);
+#else
+	vec4 sample_color=textureLod(water_tile,fract(p)-vec2(water_offset,0.),0.);
+#endif
+	src=sample_color.rgb;
+	crest=sample_color.a;
+#else
 	if(kind==0){
 		vec4 sample_color=world_water(p);
 		src=sample_color.rgb;
@@ -68,6 +79,7 @@ vec3 river(vec2 p,vec2 bank_uv,float t,out float fire) {
 		src=pixel(water_id,pos);
 		crest=smoothstep(.38,.75,src.g);
 	}
+#endif
 	// 一代两套水色换算到本项目使用的 sRGB 画布。随日光变化的只是明暗和反射。
 	vec3 low=open_sea?vec3(.055,.382,.584):vec3(.014,.484,.564);
 	vec3 high=open_sea?vec3(.344,.737,.884):vec3(.515,.814,.851);
@@ -98,6 +110,7 @@ vec3 river(vec2 p,vec2 bank_uv,float t,out float fire) {
 	blue*=mix(.51,1.,smoothstep(.14,.34,src.g));
 	// 赤壁连环船没有实体岸壁。大地图的反射纹理槽存的是水深，不能读成房屋。
 	if(fleet)return mix(blue*vec3(.83,.94,1.06),vec3(.026,.218,.315),.29);
+#ifndef MOBILE_TERRAIN
 	if(inside(p)){
 		vec2 shift=kind==0?vec2(0.):(light-.5)*vec2(.25,.10);
 		blue=reflected_bank(pos,shift,blue);
@@ -106,6 +119,7 @@ vec3 river(vec2 p,vec2 bank_uv,float t,out float fire) {
 			blue=mix(blue,vec3(.026,.14,.21)+wall.rgb*vec3(.71,.68,.56),.54*wall.a);
 		}
 	}
+#endif
 	if(water_drop>.001)return waterline(blue,bank_uv,2.*light-1.,crest,src);
 	return blue;
 }
