@@ -58,15 +58,6 @@ vec3 river(vec2 p,vec2 bank_uv,float t,out float fire) {
 	bool open_sea=kind==0 || fleet;
 	vec3 src;
 	float crest;
-#ifdef MOBILE_TERRAIN
-	// fix5：手机路径水面零纹理采样，纯公式着色（见 waterline
-	// world_water）。城内/城外/低透视/正俯视全覆盖；water_tile
-	// 声明保留只为 sampler 槽位对齐，不再采样。
-	// crest 由数学噪声生成，src 给近似原水色供下游明暗换算。
-	// fix6：crest 改周期噪声，water_offset 回绕时图案首尾相接不闪。
-	crest=smoothstep(.35,.85,water_crest_noise(p,water_offset));
-	src=mix(vec3(.05,.38,.58),vec3(.34,.74,.88),crest);
-#else
 	if(kind==0){
 		vec4 sample_color=world_water(p);
 		src=sample_color.rgb;
@@ -77,7 +68,6 @@ vec3 river(vec2 p,vec2 bank_uv,float t,out float fire) {
 		src=pixel(water_id,pos);
 		crest=smoothstep(.38,.75,src.g);
 	}
-#endif
 	// 一代两套水色换算到本项目使用的 sRGB 画布。随日光变化的只是明暗和反射。
 	vec3 low=open_sea?vec3(.055,.382,.584):vec3(.014,.484,.564);
 	vec3 high=open_sea?vec3(.344,.737,.884):vec3(.515,.814,.851);
@@ -108,7 +98,6 @@ vec3 river(vec2 p,vec2 bank_uv,float t,out float fire) {
 	blue*=mix(.51,1.,smoothstep(.14,.34,src.g));
 	// 赤壁连环船没有实体岸壁。大地图的反射纹理槽存的是水深，不能读成房屋。
 	if(fleet)return mix(blue*vec3(.83,.94,1.06),vec3(.026,.218,.315),.29);
-#ifndef MOBILE_TERRAIN
 	if(inside(p)){
 		vec2 shift=kind==0?vec2(0.):(light-.5)*vec2(.25,.10);
 		blue=reflected_bank(pos,shift,blue);
@@ -117,7 +106,6 @@ vec3 river(vec2 p,vec2 bank_uv,float t,out float fire) {
 			blue=mix(blue,vec3(.026,.14,.21)+wall.rgb*vec3(.71,.68,.56),.54*wall.a);
 		}
 	}
-#endif
 	if(water_drop>.001)return waterline(blue,bank_uv,2.*light-1.,crest,src);
 	return blue;
 }

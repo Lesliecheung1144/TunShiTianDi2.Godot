@@ -1,14 +1,12 @@
 # 《吞食天地 II · 诸葛孔明传》HD-2D iOS 版（未签名 IPA）
 
-> 本仓库是上游 [Quantum-Links/TunShiTianDi2.Godot](https://github.com/Quantum-Links/TunShiTianDi2.Godot)（作者：林克斯）的 iOS 编译 fork，同步上游 1.0.5，仅添加 iOS 适配与低系统兼容改动，不修改玩法、剧情与数值。非官方同人作品，请勿商用。
+> 本仓库是上游 [Quantum-Links/TunShiTianDi2.Godot](https://github.com/Quantum-Links/TunShiTianDi2.Godot)（作者：林克斯）的 iOS 编译 fork，同步上游 1.1.1（增强 AI 版），仅添加 iOS 适配，不修改玩法、剧情与数值。非官方同人作品，请勿商用。
 
 ## 选包下载
 
-前往 [正式 Release v1.0.5-ios](https://github.com/Lesliecheung1144/TunShiTianDi2.Godot/releases/tag/v1.0.5-ios) 按系统选包：
+当前 iOS 版同步上游 **1.1.1 增强 AI 版**，仅构建原版（完整原版画面效果），最低 iOS 14，iPhone / iPad 通用，横屏。正式 Release 发布前请以 Release 页为准。
 
-- **iOS 17 及以上** → 原版 `TunShiTianDi2-unsigned.ipa`（完整原版画面效果）
-- **iOS 17 以下** → 兼容版 `TunShiTianDi2-unsigned-legacy.ipa`（见下方说明）
-- 任何系统若原版出现水面条纹、正俯视地面消失等花屏，可换兼容版试试。两包包名相同，覆盖安装存档通用。最低 iOS 14，iPhone / iPad 通用，横屏。
+低版本 iOS（15.5 / 16.6.1 已确认）原版可能出现城内水面条纹、正俯视地面消失；1.0.5 兼容版仍保留在 [v1.0.5-ios Release](https://github.com/Lesliecheung1144/TunShiTianDi2.Godot/releases/tag/v1.0.5-ios)，1.1.1 不再单独构建兼容版。
 
 ## 安装方式（三选一）
 
@@ -16,7 +14,7 @@
 2. **TrollStore（巨魔）**：直接安装，永久有效不掉签（需设备系统支持巨魔）。
 3. **签名工具**：AltStore / SideStore 或其他签名软件自签安装；免费账号签名 7 天到期需续签，并占用一个签名位。
 
-## 兼容版说明（重要）
+## 1.0.5 兼容版说明（存档）
 
 为修复低版本 iOS（已收到 iOS 15.5、16.6.1 反馈）城内水面条纹、正俯视地面消失等问题，我们对原版画面效果做了修改：
 

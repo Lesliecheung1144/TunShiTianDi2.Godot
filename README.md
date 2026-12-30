@@ -1,6 +1,6 @@
 # 《吞食天地 II · 诸葛孔明传》HD-2D 版
 
-> **iOS 未签名 IPA 已发布**：[前往 Release 下载](https://github.com/Lesliecheung1144/TunShiTianDi2.Godot/releases/tag/v1.0.5-ios) —— iOS 17 及以上下原版 `TunShiTianDi2-unsigned.ipa`，iOS 17 以下下兼容版 `TunShiTianDi2-unsigned-legacy.ipa`。LiveContainer 导入不占签名位，也支持 TrollStore（巨魔）与 AltStore / SideStore 等签名工具。兼容版为修复低系统水面/正俯视异常修改了原版效果（水面纯公式波光、无倒影云影软阴影，画面较素），且因无低版本设备无法充分实测，详见 [iOS 版说明](docs/IOS.md)。
+> **iOS 未签名 IPA**：本 fork 同步上游 1.1.1（增强 AI 版）构建原版，最低 iOS 14，LiveContainer 导入不占签名位，也支持 TrollStore（巨魔）与 AltStore / SideStore 等签名工具。低版本 iOS 原版可能水面/正俯视异常，1.0.5 兼容版见 [v1.0.5-ios Release](https://github.com/Lesliecheung1144/TunShiTianDi2.Godot/releases/tag/v1.0.5-ios)。详见 [iOS 版说明](docs/IOS.md)。
 
 **林克斯制作的非官方同人作品** · 简体中文 / 正體中文 · 单人回合制角色扮演 · Godot 4.8
 

@@ -152,20 +152,8 @@ func make_material(shader: Shader, clouds := true) -> ShaderMaterial:
 
 # 单独取大地图第 0 帧的 0x50 水格。RGB 保留原像素，A 存逐像素浪尖亮度，
 # 让插值和缩小都在亮度换算之后进行，避免水纹移动时反复跨过亮度阈值。
-static func _water_tile(sheet: Image, kind := 0, bank := 0) -> ImageTexture:
-	# fix4：各场景取本图集净水格（与 clear_water 的归一目标一致）。
-	var id := 0x50
-	if kind == 1:
-		id = 0x54
-	elif kind == 5:
-		id = 96
-	elif kind == 4 and bank in [16, 9]:
-		id = 48
-	elif bank == 15:
-		id = 99
-	elif bank in [7, 8, 15]:
-		id = 0x63
-	var tile := sheet.get_region(Rect2i((id % 16) * 16, (id / 16) * 16, 16, 16))
+static func _water_tile(sheet: Image) -> ImageTexture:
+	var tile := sheet.get_region(Rect2i(0, 80, 16, 16))
 	tile.convert(Image.FORMAT_RGBA8)
 	for y in 16:
 		for x in 16:
@@ -234,10 +222,8 @@ func load_area(host: Node2D, entry: Dictionary, art: Dictionary, visual: Image):
 	var sheet := city.anim if city.anim_count else city.atlas
 	mat.set_shader_parameter("art", textures.texture(sheet))
 	mat.set_shader_parameter("shades", textures.texture(city.shade_map))
-	if host.mobile_world and not city.indoor:
-		# fix4：手机室外全场景绑 water_tile；reflection 仍绑给正俯视诊断条。
-		mat.set_shader_parameter("water_tile", _water_tile(sheet, city.kind, city.bank))
-		mat.set_shader_parameter("reflection", textures.texture(city.mirror))
+	if host.mobile_world and city.kind == 0:
+		mat.set_shader_parameter("water_tile", _water_tile(sheet))
 	else:
 		mat.set_shader_parameter("reflection", textures.texture(city.mirror))
 	mat.set_shader_parameter("kind", city.kind)
@@ -262,7 +248,6 @@ func load_area(host: Node2D, entry: Dictionary, art: Dictionary, visual: Image):
 	for id in [
 		"shades",
 		"reflection",
-		"water_tile",
 		"world_size",
 		"slope_map",
 		"world_slopes",

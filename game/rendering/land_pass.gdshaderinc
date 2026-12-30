@@ -9,27 +9,12 @@ uniform vec2 fire_centers[16];
 uniform sampler2D layers : filter_nearest, repeat_disable;
 uniform sampler2D shadow_map : filter_linear, repeat_disable;
 uniform vec2 shadow_origin;
-#ifdef MOBILE_TERRAIN
-// 手机路径关 mipmap：运行时 NPOT 纹理带 mipmap 采样在旧版 iOS GLES
-// 驱动上不可靠，遮罩略糊几乎无感。
-uniform sampler2D shades : filter_linear,repeat_disable;
-#else
 uniform sampler2D shades : filter_linear_mipmap,repeat_disable;
-#endif
 #ifdef MOBILE_TERRAIN
-// 手机路径已裁掉 cloud_noise/fire_field，canvas 占位前只有 7 个 sampler；
-// 把 reflection 提前声明补足 8 个，否则它会落到画布法线槽（第 10 个），
-// 正俯视水面倒影读到默认法线贴图出现鳞纹。关 mipmap 理由同 shades。
-uniform sampler2D reflection : filter_linear,repeat_disable;
 #include "canvas_units.gdshaderinc"
-// fix4：占位之后追加 water_tile，水面走城外同款纯公式；
-// reflection 只供诊断条与大地图水深查询，不再作倒影采样。
-uniform sampler2D water_tile : filter_linear_mipmap,repeat_enable;
 #endif
 #include "res://game/paper/sun.gdshaderinc"
-#ifndef MOBILE_TERRAIN
 uniform sampler2D reflection : filter_linear_mipmap,repeat_disable;
-#endif
 #ifndef MOBILE_TERRAIN
 uniform sampler2D slope_map : filter_linear,repeat_disable;
 #endif
@@ -51,11 +36,7 @@ vec3 pix(int id, vec2 p){
  // 宫殿中段同民居共用 14 号瓦，在真彩图集中单独配金色。
  if(city && !custom_paint && id==20 && cell(p-vec2(0.,16.)).z==3)id=254;
  ivec2 uv=ivec2(id%16,id/16)*16+ivec2(mod(floor(p),16.));
-#ifdef MOBILE_TERRAIN
- return texelFetch(painted,uv,0).rgb;
-#else
  return map_ink(painted,uv,phase);
-#endif
 }
 // 同一原图分成前景和地面。按像素记录脚线、补地用的图块和投影高度。
 ivec3 layer_at(int tile,vec2 p){
@@ -262,12 +243,7 @@ void fragment(){
   int object=surface_id(profile);
   bool ground=object==0 || object==BRIDGE;
   vec3 mask=vec3(0.);
-#ifdef MOBILE_TERRAIN
-  // fix4：砍 shades/shadow_map 遮罩，mask 恒零（shades 只供诊断条）。
-  if(false){
-#else
   if(ground){
-#endif
    if(streamed){
     vec2 uv=(ground_p-shadow_origin)/vec2(textureSize(shadow_map,0));
     mask.rg=textureLod(shadow_map,uv,0.).rg;
