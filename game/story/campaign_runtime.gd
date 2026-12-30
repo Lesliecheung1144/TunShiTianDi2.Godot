@@ -66,6 +66,7 @@ func setup(front):
 
 
 func new_game():
+	ui.wu.reset_visit()
 	actions.clear()
 	dialogue = false
 	celebrate_on_last_page = false
@@ -74,13 +75,18 @@ func new_game():
 	field.s.flags.chapter_one = Step.AUDIENCE
 	field.s.flags.recovery = 0
 	field.home_load = false
-	host.bgm.late_chapter = false
+	sync_march_music()
 	host.manual_zoom = false
 	host.paper.reset_camera()
 	host.people.alternate_id = -1
 	field.update_walk()
 	ui.xuzhou()
 	ui.change(ui.Mode.FIELD)
+
+
+func sync_march_music() -> void:
+	# 赤壁会审后进入原卡第四阶段。只更新选曲，保留当前的短曲和城内配乐。
+	host.bgm.late_chapter = Progress.cartridge_chapter(field.s) >= 4
 
 
 func has_map() -> bool:
@@ -91,6 +97,10 @@ func has_map() -> bool:
 
 
 func goal() -> String:
+	if ui.wu.active:
+		return ui.wu.objective()
+	if ui.wu.unlocked:
+		return "洛阳殿东军士可领诏 · 孟津可登船"
 	return Goals.current(self)
 
 
@@ -133,7 +143,7 @@ func has_escorts() -> bool:
 func talk(slot: int) -> bool:
 	if step < 0 or slot < 0:
 		return false
-	if code == "9A" and ui.wu.messenger(slot):
+	if ui.wu.talk(slot):
 		return true
 	if Four.Changban.Party.active(field.s):
 		var commands := Four.Changban.talk(self, slot)
@@ -148,9 +158,16 @@ func talk(slot: int) -> bool:
 	if slot == Three.Xu.GUEST and Three.street_guest(self, code):
 		run(Three.Xu.meeting(field.army) + [["stage", Three.Step.VISIT]])
 		return true
+	if ui.wu.unlocked and slot < host.people.cast.size() and Rift.offer(self, int(host.people.cast[slot].id)):
+		return true
+	if ui.wu.unlocked and ui.wu.residents.talk(slot):
+		return true
 	if slot >= host.people.cast.size():
 		return false
 	var row: Dictionary = host.people.cast[slot]
+	# 通关后的致谢页会覆盖通用店员槽。交还原柜台的问候、报价与服务回调。
+	if ui.wu.unlocked and row.counter:
+		return false
 	if slot == 139 and chapter == 4 and code == "21" and host.people.cue in ["cai", "cai_right"]:
 		run(Four.cai_leaves(Vector2i(host.pos / 16), host.people.cue == "cai_right"))
 		return true
@@ -159,7 +176,7 @@ func talk(slot: int) -> bool:
 		return true
 	if not visible(step, code, int(row.id), has_escorts(), int(row.rom)):
 		return false
-	if Rift.offer(self, int(row.id)):
+	if not ui.wu.unlocked and Rift.offer(self, int(row.id)):
 		return true
 	if chapter == 5 and code == "R47-10" and int(row.id) == 70:
 		return meet_huang()
@@ -173,11 +190,14 @@ func talk(slot: int) -> bool:
 		code == "1E"
 		and int(row.id) == 0x104
 		and (chapter > 1 or step >= Step.FERRY)
-		and not Rift.present(self)
+		and (not Rift.present(self) or ui.wu.unlocked)
 	):
-		if commands.is_empty():
+		if ui.wu.unlocked:
+			commands = [["rift_line", "郑玄：当年送到河北的那封信，如今还留着底稿呢。"]]
+		elif commands.is_empty():
 			commands = [["say", "124"]]
-		commands = commands + [["rift_visit"]]
+		if not Rift.present(self):
+			commands = commands + [["rift_visit"]]
 	if commands.is_empty():
 		return false
 	run(commands)
@@ -410,10 +430,9 @@ func advance_approach(dt: float):
 		if walk_scene.advance(host, dt):
 			walk_scene.quiet = false
 			ui.change(ui.Mode.FIELD)
-			# 东征的居民由东征剧本布置，不从主线的同号地图刷新。
-			if ui.wu.active and ui.wu.road.chasing_lu:
-				ui.wu.road.spring_ambush()
-			elif not ui.wu.active:
+			if ui.wu.chasing_lu:
+				ui.wu.spring_ambush()
+			elif not ui.wu.finish_walk():
 				run([])
 		return
 	var meeting := not motion.looking and not motion.departing
@@ -559,8 +578,8 @@ func at_city_gate(p: Vector2i) -> bool:
 func has_sea_route() -> bool:
 	if code not in ["00", "01"]:
 		return false
-	if ui.wu.active:
-		return ui.wu.road.moored_port() >= 0
+	if ui.wu.unlocked:
+		return false  # 船由同一套手动行船控制
 	if chapter == 2:
 		return (
 			step == Two.Step.AUDIENCE
@@ -610,8 +629,8 @@ func ferry_route() -> int:
 
 
 func moored_port() -> int:
-	if ui.wu.active:
-		return ui.wu.road.moored_port()
+	if ui.wu.unlocked:
+		return -1
 	var n := ferry_route()
 	if not n:
 		return -1
@@ -633,6 +652,8 @@ func moored_port() -> int:
 
 
 func board_if_ready(d: Vector2) -> bool:
+	if ui.wu.unlocked:
+		return ui.wu.voyage.steer(d)
 	if not has_sea_route():
 		return false
 	var port := Vector2i(host.pos / 16)
@@ -762,6 +783,8 @@ func before_step(cell: Vector2i, direction: Vector2, link: Array = []) -> bool:
 	recovery.overrides(self)
 	if board_if_ready(direction):
 		return true
+	if ui.wu.unlocked:
+		return ui.wu.active and ui.wu.before_step(cell, direction)
 	if try_sluice(cell, false):
 		return true
 	# 登船和入蜀的特殊移动在固定战之前拦截。返回 true 表示本次按键已被事件接管。
@@ -901,6 +924,29 @@ func try_powder(target: Vector2i) -> bool:
 
 
 func investigate() -> bool:
+	if ui.wu.unlocked:
+		# 先走脚下的固定宝物和丢弃物流程。取回随身物品后再唤船、查墙或进陵。
+		if field.s.has("dropped") and field.s.dropped[0] == field.search_key(host.pos):
+			return false
+		if Rift.offer(self, -1):
+			return true
+		# 陈家村西南的火焰盾在原出村线外。通关后从客栈西侧路尽头向西调查，沿用原拾取记录。
+		if code == "P60-24" and Vector2i(host.pos / 16) == Vector2i(4, 22) and host.facing[0] == Vector2.LEFT:
+			if not field.s.found.has("385,927"):
+				run([["say", "002"], ["search", "385,927", field.army.db.hidden["385,927"]]])
+				return true
+		# 斜谷的两个箱号相邻。古锭刀记在崖壁内，开过真空枪的箱子后可从旁边取出。
+		if code == "65" and Vector2i(host.pos / 16) == Vector2i(38, 16) and host.facing[0] == Vector2.LEFT:
+			var looted: Dictionary = field.s.found
+			if looted.has("70,2191") and not looted.has("69,2191"):
+				run([["say", "002"], ["search", "69,2191", field.army.db.chests["69,2191"]]])
+				return true
+		if code in ["00", "01"] and not host.island_view and not ferry.canal.riding:
+			var tile: Array = host.tomb.data.entry.tile
+			if Vector2i(host.pos / 16) == Vector2i(tile[0], tile[1]):
+				run([["enter_tomb"]])
+				return true
+		return ui.wu.voyage.action() or (ui.wu.active and ui.wu.investigate())
 	var target := Vector2i(host.pos / 16) + Vector2i(host.facing[0])
 	if try_sluice(target, true) or try_firepot(target):
 		return true
@@ -1049,6 +1095,8 @@ func map_guard(collected := false):
 func arrived(previous: String, travel: bool) -> bool:
 	if travel or previous != code:
 		recovery.visit(self, code)
+		if ui.wu.active:
+			ui.wu.arrived(code)
 		if code == "P125-18":
 			map_guard()
 	if Four.Changban.Party.active(field.s):
@@ -1061,6 +1109,8 @@ func arrived(previous: String, travel: bool) -> bool:
 		return true
 	if chapter == 3 and step == Three.Step.VISIT and previous == "S45-6" and code == "0F":
 		Three.leave_cottage(field.s.flags)
+	if ui.wu.unlocked:
+		return false
 	if chapter == 6 and Arrivals.northern_tile(self):
 		return true
 	# $8D78 马良兄弟家：四郡既定后的来报。只退吕布的接谈位，不提前结束平叛战。
@@ -1210,6 +1260,7 @@ func init_chapter_five(from_trial := false):
 	field.s.flags.recovery = 9
 	field.s.chapter = 5
 	field.s.flags.chapter_five = Five.Step.TALLY
+	sync_march_music()
 	roster.sync_story()
 	field.update_walk()
 	host.bgm.celebrate()

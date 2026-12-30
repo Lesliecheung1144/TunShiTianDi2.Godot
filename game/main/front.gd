@@ -286,9 +286,6 @@ func title():
 
 
 func home():
-	if wu.active:
-		wu.menu.camp()
-		return
 	host.bgm.audition(Menu.HOME_TRACK)
 	change(Mode.MENU)
 
@@ -628,9 +625,6 @@ func advance(dt: float):
 		campaign.advance_approach(dt)
 		return
 	if mode == Mode.SAIL:
-		if wu.active:
-			wu.voyage.advance(dt)
-			return
 		campaign.advance_ferry(dt, host.walking_direction())
 		return
 	if mode == Mode.TITLE:
@@ -648,8 +642,6 @@ func advance(dt: float):
 	if mode != Mode.TALK:
 		return
 	dialogue_hold.update(dt, confirm_held())
-	if wu.speaking and wu.knocks_left:
-		wu.advance_knocks(dt)
 	if page_delay > 0:
 		page_delay = maxf(0., page_delay - dt * 60.)
 		if page_delay < 0.0001:
@@ -679,9 +671,6 @@ func field_action(key: int):
 		if host.pos.distance_to(host.dest) <= 6.:
 			pending_field_key = key
 		return
-	if wu.active:
-		wu.action(key in ACCEPT)
-		return
 	if key in ACCEPT:
 		if host.people.look(host, host.pos, host.facing[0]):
 			talk()
@@ -709,13 +698,7 @@ func finish_step(travel: bool):
 
 func refresh_touch():
 	var style := field.touch_style
-	# 两个场景的触控都是独立 CanvasLayer，遮住场景本身并不会遮住虚拟键。
-	if (
-		host.panel.visible
-		or mode == Mode.ENDING
-		or is_instance_valid(wu.session)
-		or host.is_queued_for_deletion()
-	):
+	if host.panel.visible or mode == Mode.ENDING or host.is_queued_for_deletion():
 		style = field.Options.TouchStyle.HIDDEN
 	var layout: int = touch.Layout.FIELD
 	if mode == Mode.ATTRACT:
@@ -829,10 +812,7 @@ func handle(event: InputEvent, virtual := false) -> bool:
 			if key in ACCEPT or key == KEY_SPACE:
 				home()
 		Mode.FIELD:
-			if wu.active and key in [KEY_L, KEY_N, KEY_ESCAPE, KEY_TAB]:
-				if host.pos == host.dest:
-					wu.menu.camp()
-			elif key in ACCEPT or key in [KEY_X, KEY_K, KEY_C]:
+			if key in ACCEPT or key in [KEY_X, KEY_K, KEY_C]:
 				field_action(key)
 			elif key == KEY_L and not host.fly and not host.overview and host.pos == host.dest:
 				field.start()

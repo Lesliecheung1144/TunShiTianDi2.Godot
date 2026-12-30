@@ -11,15 +11,10 @@ var script_data: Dictionary:
 		return cast.village
 var returning: bool:
 	get:
-		return progress.road == "east_back"
+		return Stage.convoy(progress) or progress.has("06")
 var intercepted: bool:
 	get:
-		return progress.road == "east_guard"
-
-
-func reset():
-	progress.intel = Stage.Intel.NONE
-	progress.oath = false
+		return progress.has("ST") and not returning
 
 
 func populate():
@@ -29,18 +24,18 @@ func populate():
 			continue
 		if p.actor == SCOUT and Stage.warned(progress):
 			continue
-		if p.actor == ZHOU and progress.oath:
+		if p.actor == ZHOU and progress.has("oath"):
 			wu.town.person(ZHOU, meeting(), p.who).face = Vector2.LEFT
 		else:
 			var costume := "fang_bound" if p.actor == ZHOU else ""
 			wu.town.person(p.actor, Vector2i(p.xy[0], p.xy[1]), p.who, costume)
 	if intercepted:
-		var guard: Dictionary = wu.chapter.points.front()
+		var guard: Dictionary = wu.chapter("JS").points.front()
 		wu.town.person(guard.actor, meeting(), guard.who).face = Vector2.RIGHT
 
 
 func meeting() -> Vector2i:
-	return Vector2i(wu.chapter.gate[0], wu.chapter.gate[1])
+	return Vector2i(17, 7) if intercepted else Vector2i(40, 7)
 
 
 func cut_hair():
@@ -55,13 +50,13 @@ func hint() -> String:
 		return "西出村口　·　回柴桑"
 	if intercepted:
 		return "村西口　·　救粮车"
-	var next := "村东见周鲂" if progress.oath else "井旁见周鲂"
+	var next := "村东见周鲂" if progress.has("oath") else "井旁见周鲂"
 	match progress.intel:
 		Stage.Intel.TIP:
 			return next + "　·　可查井沿"
 		Stage.Intel.ORDER:
 			return next + "　·　可送军令"
-	return next + ("　·　空车诱敌" if progress.oath and Stage.warned(progress) else "")
+	return next + ("　·　空车诱敌" if progress.has("oath") and Stage.warned(progress) else "")
 
 
 func _move(slot: int):
@@ -82,19 +77,30 @@ func _move(slot: int):
 		walk.active = false
 		populate()
 	else:
+		wu.walking = true
 		ui.change(ui.Mode.APPROACH)
 	host.refresh()
-	wu.save_checkpoint()
 
 
-func talk(id: int):
-	if (id == ZHOU and progress.oath) or (intercepted and id == wu.chapter.intro_actor):
-		wu.town.talk(id)
-		return
+func talk(id: int) -> bool:
+	if id == ZHOU and progress.has("oath"):
+		wu.speak(wu.chapter("ST").intro, func(): wu.challenge("ST"))
+		return true
+	if intercepted and id == wu.chapter("JS").intro_actor:
+		wu.speak(wu.chapter("JS").intro, func(): wu.challenge("JS"))
+		return true
 	for p in script_data.points:
 		if p.actor != id:
 			continue
-		if returning:
+		if returning and not Stage.convoy(progress):
+			var lines := {
+				156: "兵撤了。今早才有车敢过夹石。",
+				158: "两军都收了旗。小路上能听见鸟叫了。",
+				159: "粥棚开了，村里各家都凑了些米。",
+				161: "我去山上看过，夹石道的路障已经拆了。"
+			}
+			wu.speak([[p.who, lines[id]]])
+		elif returning:
 			wu.speak([[p.who, p.home]])
 		elif intercepted:
 			wu.speak([[p.who, p.urgent]])
@@ -104,13 +110,13 @@ func talk(id: int):
 			_carter(p)
 		elif id == SCOUT:
 			_scout(p)
-		elif id == 159 and progress.oath:
+		elif id == 159 and progress.has("oath"):
 			wu.quote("村妇｜周太守往村东青瓦屋去了。屋后藏着好些人呢！")
 		else:
 			wu.speak([[p.who, p.again if wu.town.visited.has(id) else p.line]])
 		wu.town.visited[id] = true
-		return
-	host.people.finish()
+		return true
+	return false
 
 
 func _swear():
@@ -123,12 +129,7 @@ func _swear():
 func _carter(p: Dictionary):
 	match progress.intel:
 		Stage.Intel.NONE:
-			wu.speak(
-				script_data.tip,
-				func():
-					progress.intel = Stage.Intel.TIP
-					wu.save_checkpoint()
-			)
+			wu.speak(script_data.tip, func(): progress.intel = Stage.Intel.TIP)
 		Stage.Intel.TIP:
 			wu.speak([[p.who, p.again]])
 		Stage.Intel.ORDER:
@@ -137,20 +138,13 @@ func _carter(p: Dictionary):
 			wu.quote("老车夫｜方才一个年轻军爷从这儿跑过去，一转眼就翻过了山梁。")
 
 
-# 面向原图井口按确认。听过车夫的话才知道该揭哪块石片。
+# 车夫只提供方向。先查井沿或先听提示都能拿到同一份军令。
 func investigate() -> bool:
 	if returning or intercepted or Vector2i((host.pos + host.facing[0] * 16.) / 16.) != WELL:
 		return false
 	match progress.intel:
-		Stage.Intel.NONE:
-			wu.quote("旁白｜井边尽是车辙。西头赶车的老人正往这儿张望。")
-		Stage.Intel.TIP:
-			wu.speak(
-				script_data.find,
-				func():
-					progress.intel = Stage.Intel.ORDER
-					wu.save_checkpoint()
-			)
+		Stage.Intel.NONE, Stage.Intel.TIP:
+			wu.speak(script_data.find, func(): progress.intel = Stage.Intel.ORDER)
 		_:
 			wu.quote("旁白｜石片下已经空了。")
 	return true
@@ -161,7 +155,8 @@ func _scout(p: Dictionary):
 		wu.speak([[p.who, p.again if wu.town.visited.has(SCOUT) else p.line]])
 		return
 	wu.speak(
-		script_data.scout, func(): wu.ask("交出「夹石军令」？", _dispatch, func(): wu.quote("斥候｜小人就在这儿。趁车队还没停下，随时能走。"))
+		script_data.scout,
+		func(): wu.ask("交出「夹石军令」？", _dispatch, func(): wu.quote("斥候｜小人就在这儿。趁车队还没停下，随时能走。"))
 	)
 
 
@@ -172,27 +167,3 @@ func _dispatch():
 			progress.intel = Stage.Intel.SENT
 			_move(SCOUT)
 	)
-
-
-func exit_village(cell: Vector2i):
-	if cell.x == 15 and not intercepted:
-		if returning:
-			wu.road.open("huichai")
-		else:
-			wu.road.open("dongcun", [360, 222, 0, 1])
-	else:
-		host.sfx.play(host.sfx.WALL)
-
-
-func enter_village(back := false):
-	wu.road.open("east_back" if back else "east_in")
-
-
-func resume(stage: int, won: bool, cell: Array):
-	# 战果页关掉或从该页重新读档，都留在同一座村子、原来站立的格子。
-	if stage == Stage.SHITING and not won:
-		wu.road.open("east_in", cell)
-	elif (stage == Stage.SHITING and not Stage.warned(progress)) or (stage == Stage.JIASHI and not won):
-		wu.road.open("east_guard", cell)
-	else:
-		wu.road.open("east_back", cell)

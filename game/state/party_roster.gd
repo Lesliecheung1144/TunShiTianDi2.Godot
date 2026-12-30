@@ -173,8 +173,8 @@ func _return_departed_gear():
 		_return_rows(bags["15"])
 
 
-# 编成所和东征营地手动调将时交接行装。
-func transfer(id: int, joining: bool, replenish_living: bool):
+# 编成所手动调将时交接行装。
+func transfer(id: int, joining: bool):
 	var source: Array = s.reserve if joining else s.order
 	var target: Array = s.order if joining else s.reserve
 	assert(id in source and id not in target)
@@ -182,8 +182,8 @@ func transfer(id: int, joining: bool, replenish_living: bool):
 	target.append(id)
 	if joining:
 		army.equip_set(id, true)
-		# $9137 编成所补足健在者，东征在营中调将不补兵。
-		if replenish_living and army.standing(id):
+		# $9137 编成所补足健在者。
+		if army.standing(id):
 			army.replenish(id)
 	else:
 		if s.advisor == id:

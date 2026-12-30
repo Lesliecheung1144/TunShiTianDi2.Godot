@@ -88,14 +88,18 @@ func check_stock():
 	check(before == party.state.members, "no autoequip or bag changes")
 	check(not party.state.flags.get("halberd", false), "no quest flag for a random halberd")
 	check(field.records.write(9), "save full bags: " + field.records.save_error)
+	# 北伐掉落要计入本档的领取记录，防止东征时在长沙再次补领李广弓。
+	check(field.records.read(9).state.flags.get("li_guang_bow_received", false), "remember Li Guang bow drop")
 	check(field.records.restore(9), "reload full bags")
 	for k in TOP:
 		check(party.state.armory.has([k, 2, false]), "two wins, two pieces " + str(k))
-	party.equip_stock(1, 43)
-	check(party.worn(1, 1) == 43 and party.state.armory.has([43, 1, false]), "equip one spare")
+	# 北伐时刘备留守，读档时会交回行装。用当前在队的武将核对穿戴和辎重数量。
+	var wearer: int = party.leader()
+	party.equip_stock(wearer, 43)
+	check(party.worn(wearer, 1) == 43 and party.state.armory.has([43, 1, false]), "equip one spare")
 	check(field.records.write(9), "save after equip: " + field.records.save_error)
 	check(field.records.restore(9), "reload after equip")
-	check(party.worn(1, 1) == 43 and party.state.armory.has([43, 1, false]), "no duplicate on load")
+	check(party.worn(wearer, 1) == 43 and party.state.armory.has([43, 1, false]), "no duplicate on load")
 
 
 func sample():

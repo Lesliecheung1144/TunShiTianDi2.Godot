@@ -183,7 +183,6 @@ func take(n: int):
 
 func verify_clear_slot():
 	# 使用独立目录中的空槽，实际经过菜单的保存、读取、确认三个回调。
-	ui.wu.archive.enabled = true
 	var slot := 12
 	press(KEY_X)
 	check(f.current.get("id") == "root", "commands after ending")
@@ -198,8 +197,8 @@ func verify_clear_slot():
 	press()
 	var file: String = f.records.path(slot)
 	var record: Dictionary = f.records.read(slot)
-	check(ui.wu.Archive.complete(record.get("state", {})), "ordinary save contains the clear flag")
-	check(not ui.wu.speaking and not ui.wu.messenger(479), "saving alone cannot summon the army")
+	check(ui.wu.Stage.complete(record.get("state", {})), "ordinary save contains the clear flag")
+	check(not ui.wu.speaking and not ui.wu.active, "saving alone cannot summon the army")
 	check(
 		not FileAccess.file_exists(file + ".wu.a") and not FileAccess.file_exists(file + ".wu.b"),
 		"no side data before loading"
@@ -238,7 +237,7 @@ func verify_clear_slot():
 		if ui.mode != ui.Mode.TALK:
 			break
 		press()
-	check(f.current.get("id") == "confirm" and not is_instance_valid(ui.wu.session), "voluntary deployment")
+	check(f.current.get("id") == "confirm" and not ui.wu.active, "voluntary deployment")
 	if f.current.get("id") != "confirm":
 		return
 	f.current.pos = f.current.rows.find("否")
@@ -316,7 +315,7 @@ func run():
 	check(not c.ferry.aboard() and app.facing[0] == Vector2.UP and app.people.by_role(1) != null, "court")
 	await capture("court-restored")
 	check(
-		c.actions.is_empty() and not ui.wu.speaking and not is_instance_valid(ui.wu.session),
+		c.actions.is_empty() and not ui.wu.speaking and not ui.wu.active,
 		"no Wu before loading clear slot"
 	)
 	await speech(true)

@@ -5,6 +5,7 @@ const Records = preload("res://game/state/records.gd")
 const SavePaths = preload("res://game/state/save_paths.gd")
 const CrtLayer = preload("res://game/rendering/crt_layer.gd")
 const Battle = preload("res://game/battle/battle.gd")
+const Guide = preload("res://game/battle/strategy_guide.gd")
 const Painter = preload("res://game/ui/field_paint.gd")
 const FieldDialogue = preload("res://game/story/field_dialogue.gd")
 const EnemyBook = preload("res://game/state/enemy_book.gd")
@@ -118,18 +119,12 @@ func setup(front):
 	packs.setup(self)
 	paint.setup(self)
 	host.people.army = army
-	records.setup(host, army, not ui.wu.active)
+	records.setup(host, army)
 	ui.add_child(curtain)
 	curtain.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	curtain.color = Color.BLACK
 	curtain.hide()
-	if ui.wu.active:
-		# 东征只借用当前设置。不要重读主线槽位，也不让营中操作写入主线图鉴。
-		prefs = ""
-		records.folder = ui.wu.archive.records.folder.path_join("wu_session")
-		_apply_prefs(ui.wu.parent_ui.field.preference_config())
-		host.hdr_enabled = ui.wu.parent_ui.host.hdr_enabled
-	elif host.bgm.settings_path == "":
+	if host.bgm.settings_path == "":
 		prefs = ""
 		records.folder = "res://build/system/test_records"
 	else:
@@ -137,7 +132,7 @@ func setup(front):
 		records.folder = SavePaths.records()
 		load_prefs()
 		refresh_slots()
-	if "--touch-controls" in OS.get_cmdline_user_args() and not ui.wu.active:
+	if "--touch-controls" in OS.get_cmdline_user_args():
 		virtual_buttons = true
 	hide()
 
@@ -176,8 +171,7 @@ func _apply_prefs(cfg: ConfigFile):
 	host.tilted = cfg.get_value("ui", "tilted", true)
 	fullscreen_pref = cfg.get_value("ui", "fullscreen", false)
 	if (
-		not ui.wu.active
-		and fullscreen_pref
+		fullscreen_pref
 		and "--windowed" not in OS.get_cmdline_args()
 		and "--headless" not in OS.get_cmdline_args()
 	):
@@ -459,6 +453,8 @@ func move_cursor(n: int):
 		current.pos = first + wrapi(u.slot + n, 0, fight.sides[u.side].size())
 	else:
 		current.pos = wrapi(current.pos + n, 0, current.rows.size())
+	if current.id == "enemy_detail":
+		current.extra.art_page = 0
 	var clear_reply: bool = not info.is_empty() and current.extra.has("greeting")
 	info = ""
 	if clear_reply:
@@ -579,9 +575,6 @@ func _playback_input(read_page: bool, cancel: bool) -> void:
 
 
 func open_commands():
-	if ui.wu.active:
-		ui.wu.menu.camp()
-		return
 	var rows := COMMANDS.duplicate()
 	if not march_map.available(self).is_empty():
 		rows.append(army.item(march_map.WORLD).name)
@@ -595,9 +588,6 @@ func open_march_menu(rows: Array):
 
 func dispatch(i: int):
 	command = i
-	if ui.wu.active and i >= PARTY_COMMANDS.size():
-		ui.wu.menu.camp_command(i - PARTY_COMMANDS.size())
-		return
 	match i:
 		0:
 			members("部将", func(id): officer(id))
@@ -627,6 +617,7 @@ func dispatch(i: int):
 func open_enemy_book():
 	start(true)
 	var entries: Array = records.shared.collection(records, host.grid != null)
+	ui.wu.add_to_book(entries)
 	show_book("图鉴", entries, open_enemy_detail)
 	if records.shared.dirty:
 		alert("图鉴暂未保存，请检查存档目录")
@@ -656,8 +647,8 @@ func open_enemy_detail(i: int):
 	go(
 		"enemy_detail",
 		"武将详情",
-		units.map(func(u): return army.who(u.id)),
-		func(_i): back(),
+		units.map(func(u): return u.name if u.has("wu_id") else army.who(u.id)),
+		func(_i): Painter.Gallery.change_page(current),
 		{"units": units, "positions": positions},
 		selected
 	)
@@ -884,26 +875,65 @@ func magic_list(index: int):
 				alert("已施展" + army.spell(k).name)
 			elif k == 51:
 				# 缩地计只在实际离开迷宫时扣点。禁用地点和没有回程记录时都保留谋略值。
-				if ui.wu.active or not host.retreat_to_field():
+				if not host.retreat_to_field():
 					alert("此处无法施展缩地计")
 					return
 				s.spent += cost
 				close()
 			else:
-				members(
-					"选择施术对象",
-					func(id):
-						# $B4D2 在确认对象后扣点，再判断复活或回复是否有效。
-						s.spent += cost
-						var msg := army.cast_heal(k, s.advisor, id)
-						back()
-						if msg:
-							update_walk()
-							host.sfx.play(0x37 if k == 52 else 0x33)
-						alert(msg if msg else "对这位武将无效")
-				),
+				members("选择施术对象", _march_recovery.bind(k))
+				current.extra.march_spell = k
+				if k == 52:
+					var first := _next_fallen(0)
+					if first >= 0:
+						current.pos = first
+					else:
+						alert("没有阵亡武将"),
 		{"id": s.advisor, "spells": list}
 	)
+
+
+# 用当前菜单的真实队列取人。护送者和零兵仍可行动的武将不属于招魂目标。
+func _next_fallen(start: int) -> int:
+	var ids: Array = current.extra.ids
+	for offset in ids.size():
+		var pos := (start + offset) % ids.size()
+		if ids[pos] != Army.LADY and not army.standing(ids[pos]):
+			return pos
+	return -1
+
+
+# 回复保持当前人，招魂顺次移到下个阵亡者。每次确认只施计一次。
+func _march_recovery(id: int, k: int):
+	var revive := k == 52
+	if revive and _next_fallen(current.pos) < 0:
+		alert("没有阵亡武将")
+		return
+	var cost: int = army.spell(k).cost
+	if army.available() < cost:
+		alert("谋略值不足")
+		return
+	# 首次手动选错人沿用 $B4D2 的扣点顺序。连续施展时保护无效目标。
+	if current.extra.get("repeating", false):
+		if id == Army.LADY or army.standing(id) == revive:
+			alert("对这位武将无效")
+			return
+		if not revive and army.member(id).hp >= army.maximum(id):
+			alert("兵力已满")
+			return
+	s.spent += cost
+	var msg := army.cast_heal(k, s.advisor, id)
+	current.extra.repeating = true
+	if msg:
+		update_walk()
+		host.sfx.play(0x37 if revive else 0x33)
+	if revive:
+		var next := _next_fallen(current.pos + 1)
+		if next >= 0:
+			current.pos = next
+		elif msg:
+			msg += "　全员在场"
+	alert(msg if msg else "对这位武将无效")
 
 
 func delete_panel():
@@ -947,8 +977,6 @@ func delete_if_current(num: int, revision: Array):
 
 
 func record_panel(save: bool, from_home := false) -> void:
-	if ui.wu.active:
-		return
 	if from_home:
 		start(true)
 	refresh_slots()
@@ -1002,7 +1030,7 @@ func _load_slot(slot: int) -> void:
 	save_prefs()
 	home_load = false
 	close()
-	ui.wu.from_slot(slot)
+	ui.wu.from_slot()
 
 
 func confirm_save(question: String, action: Callable, label := "确定"):
@@ -1022,8 +1050,7 @@ func save_now(num: int):
 	saved_slot = num
 	save_prefs()
 	refresh_slots()
-	var complete: bool = ui.wu.saved_to(num)
-	save_result(complete, "已保存到第 %02d 格" % num if complete else "已保存主线，灭吴进度写入失败")
+	save_result(true, "已保存到第 %02d 格" % num)
 
 
 func open_settings(from_title := false):
@@ -1191,8 +1218,14 @@ func held(index: int, devices: Array) -> bool:
 	return false
 
 
+const Regions = preload("res://game/wu/wu_regions.gd")
+
+
 func town_data() -> Dictionary:
-	var town: Dictionary = army.db.town[host.people.town]
+	var site: int = host.people.town
+	var town: Dictionary = army.db.town[site]
+	if ui.wu.unlocked:
+		town = Regions.market(town, site)
 	if not town.inn and not town.goal and not town.goods and not town.arms:
 		return army.db.town[2]
 	return town
@@ -1516,7 +1549,9 @@ func office_reply(event: String, id := 0):
 
 
 func transfer_officer(id: int, joining: bool):
-	ui.campaign.roster.transfer(id, joining, not ui.wu.active)
+	ui.campaign.roster.transfer(id, joining)
+	if ui.wu.unlocked and ui.campaign.code == "9A":
+		ui.wu.residents.attendants()
 	update_walk()
 
 
@@ -1680,8 +1715,6 @@ func challenge(group: int):
 
 
 func step_effects(on_water := false) -> bool:
-	if ui.wu.active:
-		return false
 	if (
 		not host.home_enabled
 		or host.noclip
@@ -1691,7 +1724,7 @@ func step_effects(on_water := false) -> bool:
 		or host.overview
 	):
 		return false
-	var ground: int = host.grid.get_pixelv(Vector2i(host.pos / 16)).g8 if host.in_bounds(host.pos) else -1
+	var ground: int = host.tile_flag(Vector2i(host.pos / 16.))
 	return Army.March.apply(self, ground, on_water)
 
 
@@ -1717,13 +1750,18 @@ func begin_combat(group: int, from_inn := false):
 	result_at_front = false
 	rush = false
 	stopping_rush = false
-	var scene: int = ui.wu.deploy() if ui.wu.active else _deploy_local(group)
-	ui.battlefield.present(host, scene, ui.wu.wave if ui.wu.active else "")
+	var scene: int = ui.wu.deploy() if ui.wu.is_event(group) else _deploy_local(group)
+	fight.xp_mult = xp_mult
+	fight.gold_mult = gold_mult
+	var event: String = ui.wu.wave if ui.wu.is_event(group) else ""
+	if event == "04" and ui.wu.drum_raid:
+		event = ""
+	ui.battlefield.present(host, scene, event)
 	if from_inn:
 		fight.field_fire = true
 		go("inn_battle", "", [], Callable())
 		return
-	if entering or ui.wu.active or ui.campaign.is_siege(group):
+	if entering or ui.wu.is_event(group) or ui.campaign.is_siege(group):
 		ui.siege.opening()
 	else:
 		open_battle()
@@ -1737,21 +1775,27 @@ func _deploy_local(group: int) -> int:
 	var bounds := Rect2i(Vector2i.ZERO, host.grid.get_size())
 	for offset in army.db.rules.search:
 		var pt := at + Vector2i(offset[0], offset[1])
-		tiles.append(host.grid.get_pixelv(pt).g8 if bounds.has_point(pt) else 0)
+		tiles.append(host.tile_flag(pt) if bounds.has_point(pt) else 0)
 	var land := Battle.Patrol.landscape(tiles)
 	var forced: int = army.db.rules.terrain[e.source] & 31
 	var area := {
 		"site": e.source, "cell": at + Vector2i(e.origin[0], e.origin[1]), "land": land, "tile": tiles[4]
 	}
+	var sailing: bool = ui.campaign.ferry.canal.riding
+	if group == Battle.RANDOM_ENCOUNTER and ui.wu.unlocked:
+		var source := at
+		if not host.history.is_empty() and host.history[0][0] < 2:
+			source = Vector2i(host.history[0][1] / 16.)
+		area.region = Regions.region(source, s.flags.get("overseas", false), sailing)
+		if sailing:
+			forced = 3
 	fight.start(army, group, forced if forced else land, area)
-	fight.xp_mult = xp_mult
-	fight.gold_mult = gold_mult
 	for y in range(-2, 3):
 		for x in range(-2, 3):
 			var pos := at + Vector2i(x, y)
 			if not bounds.has_point(pos):
 				continue
-			var tile: int = host.grid.get_pixelv(pos).g8
+			var tile: int = host.tile_flag(pos)
 			if tile == 10:
 				fight.near_water = true
 			if tile in [3, 12]:
@@ -1784,15 +1828,13 @@ func open_battle():
 				end_combat()
 		)
 		return
-	var lines: Array = (
-		ui.wu.opening_lines() if ui.wu.active else ui.campaign.battle_lines(fight.fixed, "opening")
-	)
+	var lines: Array = ui.wu.opening_lines() if ui.wu.is_event(fight.fixed) else ui.campaign.battle_lines(fight.fixed, "opening")
 	show_battle_lines("opening", lines, deploy_units)
 
 
 func deploy_units():
 	if ui.siege.part == ui.siege.Part.OPENING:
-		ui.siege.muster(false, ui.wu.first_move() if ui.wu.active else -1)
+		ui.siege.muster(false, ui.wu.first_move() if ui.wu.is_event(fight.fixed) else -1)
 		return
 	# 不经遇敌消隐直接打开战场的预览。
 	host.bgm.enter_battle(ui.siege.track())
@@ -1936,7 +1978,7 @@ func _inspect_unit(selected: Dictionary) -> void:
 	var team: Array = fight.sides[selected.side]
 	var extra := {"units": team}
 	ui.touch.set_inspecting_enemy(selected.side == 1)
-	if selected.side == 1 and not ui.wu.active and not _story_victory_without_rewards():
+	if selected.side == 1 and not _story_victory_without_rewards():
 		extra.drops = fight.preview_drops()
 	go("inspect", "部将", team.map(func(u): return u.title), func(_i): back(), extra, team.find(selected))
 
@@ -1990,35 +2032,18 @@ func combat_magic():
 	)
 
 
-# $A53A、$A577。第七项存在时，第六格改成翻页键，按每页五项循环。
-func spell_book(title: String, known: Array, page := 0):
+# 子菜单保留完整索引，跨过第三行时按六格换页，确认始终施展选中的计策。
+func spell_book(title: String, known: Array):
 	if known.is_empty():
 		alert("尚未习得" + title)
 		return
-	var paged := known.size() > 6
-	var keys := known.slice(page * 5, page * 5 + 5) if paged else known.duplicate()
-	var rows := keys.map(func(k): return army.spell(k).name)
-	if paged:
-		while rows.size() < 5:
-			rows.append("")
-			keys.append(0)
-		rows.append("下一页")
-		keys.append(0)
+	var rows := known.map(func(k): return army.spell(k).name)
 	go(
 		"spell",
 		title,
 		rows,
-		func(n):
-			if paged and n == 5:
-				pages.pop_back()
-				spell_book(title, known, (page + 1) % ceili(known.size() / 5.))
-			else:
-				select_spell(keys[n]),
-		{
-			"spells": keys,
-			"cancel": cancel_spell,
-			"page_label": "%d / %d" % [page + 1, ceili(known.size() / 5.)]
-		}
+		func(i): select_spell(known[i]),
+		{"spells": known, "cancel": cancel_spell, "page_size": 6}
 	)
 
 
@@ -2035,15 +2060,9 @@ func select_spell(k: int):
 		cancel_spell()
 		return
 	var f := army.spell(k)
-	var notice := fight.formation_notice(k)
+	var notice := Guide.order_notice(fight, k)
 	if notice:
 		alert(notice)
-	elif not fight.eligible(k):
-		alert("此处地形无法施展" + f.name)
-	elif not fight.enough_members(k, fight.live(0).size()):
-		alert("布阵需要五人")
-	elif f.cost > fight.available_tp():
-		alert("谋略值不足")
 	elif k == 30:
 		target("spell", k, 0)
 	elif f.kind == 4 or not f.target:
@@ -2094,6 +2113,7 @@ func target(action: String, k: int, side: int):
 			choices.start
 		)
 		if action == "spell":
+			current.extra.spell_id = k
 			current.extra.cancel = cancel_spell
 
 
@@ -2411,8 +2431,8 @@ func settle():
 	result_at_front = on_front_line
 	rush = false
 	stopping_rush = false
-	if ui.wu.active:
-		ui.wu.settle()
+	if ui.wu.is_event(fight.fixed):
+		ui.wu.battle_result()
 		return
 	if fight.ended == "pursuit":
 		end_combat()
@@ -2514,8 +2534,8 @@ func show_result():
 
 
 func open_result(extra := {}):
-	# 正常战果和东征的真正胜负才转身。限时收兵、放行和于吉两阵间的转场不庆祝。
-	var won: bool = fight.ended == "win" and (fight.result_codes.has(0x3b) or (ui.wu.active and ui.wu.wave != "07A"))
+	# 只有正常战果才转身。限时收兵和放行不庆祝。
+	var won: bool = fight.ended == "win" and fight.result_codes.has(0x3b)
 	if won or fight.ended == "lose":
 		extra.victor = 0 if won else 1
 		extra.cheer_start = clock
@@ -2543,27 +2563,22 @@ func _next_result_page():
 
 
 func end_combat():
-	var expedition: bool = ui.wu.active
-	if expedition and not combat:
+	var event: bool = ui.wu.is_event(fight.fixed)
+	if event and not combat:
 		return
-	if expedition or ui.siege.part == ui.siege.Part.OPENING:
+	if event or ui.siege.part == ui.siege.Part.OPENING:
 		ui.siege.start(ui.siege.Part.IDLE)
 	combat = false
-	if not expedition:
-		if fight.ended == "lose" and ui.campaign.step < 0:
-			for id in s.order:
-				army.replenish(id)
-			s.spent = 0
-			ui.xuzhou()
-		update_walk()
+	if fight.ended == "lose" and ui.campaign.step < 0:
+		for id in s.order:
+			army.replenish(id)
+		s.spent = 0
+		ui.xuzhou()
+	update_walk()
 	close()
-	if (
-		expedition
-		or host.bgm.in_battle_music()
-		or host.bgm.current_track in [host.bgm.VICTORY, host.bgm.DEFEAT, host.bgm.LEVEL_UP]
-	):
+	if event or host.bgm.in_battle_music() or host.bgm.current_track in [host.bgm.VICTORY, host.bgm.DEFEAT, host.bgm.LEVEL_UP]:
 		host.bgm.return_to_map()
-	if expedition:
+	if event:
 		ui.wu.after_battle()
 	else:
 		ui.campaign.after_battle(fight.fixed, fight.ended)

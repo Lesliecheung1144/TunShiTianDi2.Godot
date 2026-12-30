@@ -119,14 +119,16 @@ func check_saves(clerk: int, folder: String):
 	var turn: int = app.sfx._turn
 	check(field.records.write(15) and app.sfx._turn == turn, "storage alone stays silent")
 
-	# 主档可写，随档的东征记录校验不通过。只提示部分失败。
+	# 东征只写普通记录。非法战役状态和其他坏数据一样整笔拒绝，不能播存档成功音。
 	field.s.chapter = 6
-	field.s.flags = {"chapter_six": ui.campaign.Six.Step.COMPLETE, "end_done": true}
-	ui.wu._loaded_state = field.s
-	ui.wu.archive.progress.party = {"state": {}}
+	field.s.flags = {"chapter_six": ui.campaign.Six.Step.COMPLETE, "end_done": true, "wu": {}}
 	field.current.pos = 13
-	expect_sound(key.bind(KEY_Z), app.sfx.CONFIRM, "incomplete campaign save")
-	check(field.records.exists(14) and field.info.contains("灭吴进度写入失败"), "partial write reported")
+	expect_sound(key.bind(KEY_Z), app.sfx.CONFIRM, "invalid campaign save")
+	check(not field.records.exists(14) and field.info == field.records.save_error, "no partial save")
+	field.s.flags.wu = ui.wu.Stage.START.duplicate(true)
+	expect_sound(key.bind(KEY_Z), app.sfx.SAVE, "ordinary save with postgame flags")
+	var saved: Dictionary = field.records.read(14)
+	check(saved.get("state", {}).get("flags", {}).get("wu", {}) == field.s.flags.wu, "one record")
 
 
 func run():

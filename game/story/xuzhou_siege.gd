@@ -80,14 +80,14 @@ func opening():
 	Fade.cover(self, 1.)
 	# 没有战前对白时原卡一直黑屏到两军淡入，不闪出空战场。
 	# 东征共用战号 127，阵前对白由该场的剧本给出，不查主线的战号表。
-	if not ui.wu.active and ui.campaign.battle_keys(field.fight.fixed, "opening").is_empty():
+	if not ui.wu.is_event(field.fight.fixed) and ui.campaign.battle_keys(field.fight.fixed, "opening").is_empty():
 		field.open_battle()
 
 
 func track() -> int:
 	var g: int = field.fight.fixed
 	# 灭吴诸战共用一个组号，只有柴桑殿上的孙权战用决战曲。
-	if ui.wu.active:
+	if ui.wu.is_event(g):
 		return int(rules.chief) if ui.wu.wave == "06" else host.bgm.WU_BATTLE
 	if g in leaders:
 		return int(rules.chief)

@@ -13,6 +13,16 @@ const DILU_ITEM := {"name": "的卢马", "price": 0, "type": 136, "power": 0}
 const IMPERIAL_SEAL := 0x80
 const SEAL_ITEM := {"name": "传国玉玺", "price": 0, "type": 0, "power": 0}
 const RED_HARE := 0x50
+const BLACK_DRAGON_SPEAR := 0x40
+const LI_GUANG_BOW := 0x47
+const JIN_XIAN_STONE := 0x5a
+# 只记本档取得过的物品。武将图鉴、其他档和商店的库存都不作凭据。
+const GIFT_FLAGS := {
+	RED_HARE: "red_hare_received",
+	BLACK_DRAGON_SPEAR: "black_dragon_spear_received",
+	LI_GUANG_BOW: "li_guang_bow_received",
+	JIN_XIAN_STONE: "jin_xian_stone_received",
+}
 const WHITE_HORSE := 0x51
 const MOUNT_SPEED := {WHITE_HORSE: 10, DILU: 15, RED_HARE: 20}
 const MENGDE_BOOK := 0x4e
@@ -257,19 +267,38 @@ func mount_speed(slots: Array) -> int:
 
 # 日版 141 → $974C：$60CC 写 $50（未装备），$6120 加一。
 func grant_red_hare():
-	if state.flags.get("red_hare_received", false):
-		return
+	if not received_before(RED_HARE):
+		stash(RED_HARE)
 	state.flags.red_hare_received = true
+
+
+func received_before(k: int) -> bool:
+	if state.flags.get(GIFT_FLAGS[k], false):
+		return true
+	var dropped: Array = state.get("dropped", [])
+	if dropped.size() == 2 and dropped[1] == k:
+		return true
 	var lists: Array = [state.armory, state.store]
-	for m in state.members.values():
-		lists.append(m.get("wear", []))
-		lists.append(m.bag)
+	for member_data in state.members.values():
+		lists.append(member_data.get("wear", []))
+		lists.append(member_data.bag)
 	lists.append_array(state.flags.get("left_gear", {}).values())
 	for list in lists:
 		for row in list:
-			if row[0] == RED_HARE:
-				return
-	stash(RED_HARE)
+			if row[0] == k:
+				return true
+	# 老记录里石头可能已用完。查本档已开过的箱子、调查点，沿用原道具表。
+	for key in state.found:
+		if db.chests.get(key, db.hidden.get(key, 0)) == k:
+			return true
+	return false
+
+
+# 首次读入旧记录时保留已持有的事实，之后卖掉、耗尽也不会变成未领过。
+func remember_gifts():
+	for k in GIFT_FLAGS:
+		if received_before(k):
+			state.flags[GIFT_FLAGS[k]] = true
 
 
 # $EC74 检查前七位的 $D0。库存、待机队和未装备的马不加速。
@@ -342,6 +371,8 @@ enum Receipt { PERSONAL, STOCK, IMPORTANT }
 
 # 首次取得时指定接收人。满格就收进辎重，不占用其他人的格子。
 func receive_item(k: int, stack_first := false) -> Receipt:
+	if GIFT_FLAGS.has(k):
+		state.flags[GIFT_FLAGS[k]] = true
 	if important(k):
 		receive_key(k)
 		return Receipt.IMPORTANT
@@ -833,7 +864,7 @@ static func same_formation(spell_id: int, form: int) -> bool:
 	return spell_id == 21 + form
 
 
-func apply_formation(k: int) -> String:
+func formation_notice(k: int) -> String:
 	# 原卡 $B620 提示后关闭菜单。这里保留光标，连按确认不能再次扣点。
 	if same_formation(k, state.form):
 		return "已经是" + formation()
@@ -845,6 +876,13 @@ func apply_formation(k: int) -> String:
 		return "当前队伍不能布阵"
 	if available() < spell(k).cost:
 		return "谋略值不足"
+	return ""
+
+
+func apply_formation(k: int) -> String:
+	var notice := formation_notice(k)
+	if notice:
+		return notice
 	state.spent += spell(k).cost
 	state.form = k - 21
 	return "已布下" + formation()

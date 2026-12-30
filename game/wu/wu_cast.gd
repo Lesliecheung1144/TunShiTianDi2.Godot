@@ -1,15 +1,18 @@
 extends "res://game/world/officer_art.gd"
 ## 随通关档按需加载。原有武将沿用 FC2 定稿，周鲂另备束发与断发两套形象。
 const Army = preload("res://game/state/army.gd")
+const Stage = preload("res://game/wu/wu_stages.gd")
 # 原表末尾没有追击、单挑、驻军或脚本伤害。只取它的普通固定战规则，不写主线敌将表。
 const GROUP := 127
 var opening: Array
-var reports: Array
 var after_wu: Array
 var epilogue: Array
-var chapters: Array
+var postwar: Dictionary
+var households: Dictionary
+var chapters := {}
 var village: Dictionary
 var officers: Dictionary
+var companies: Dictionary
 var waves: Dictionary
 var names := {}
 var book := {}
@@ -27,13 +30,15 @@ func prepare():
 		(load("res://data/story/wu_campaign.json") as JSON).data.duplicate(true)
 	)
 	opening = data.opening
-	reports = data.resume
 	after_wu = data.return_wu
-	# 日版洛阳 #7B0–#7B4 共十九页，保留末尾两次欢呼，接杨慎《临江仙》。
-	epilogue = data.luoyang + data.linjiangxian
-	chapters = data.chapters
+	epilogue = data.luoyang
+	postwar = data.postwar
+	households = data.households
+	for chapter in data.chapters:
+		chapters[chapter.key] = chapter
 	village = data.village
 	officers = data.officers
+	companies = data.companies
 	waves = data.waves
 	for key in officers:
 		names[officers[key].name] = key
@@ -41,6 +46,8 @@ func prepare():
 	for wave in waves.values():
 		for row in wave.units:
 			var key: String = row.id
+			if key in companies:
+				continue
 			names[row.name] = key
 			if not book.has(key):
 				var hero: Dictionary = officers[key]
@@ -87,36 +94,67 @@ func merchant(people) -> Dictionary:
 	return _merchant
 
 
-func deploy(fight, party, key: String):
+func officer(key: String, army) -> Dictionary:
+	var hero: Dictionary = officers[key]
+	var pose: String = hero.get("gearKey", hero.battleKey)
+	return {
+		"id": pose.hex_to_int(),
+		"wu_id": key,
+		"name": hero.name,
+		"title": hero.name,
+		"battle_label": hero.name,
+		"strength": hero.strength,
+		"iq": hero.iq,
+		"speed": hero.speed,
+		"weapon": army.item(hero.gear[0]).type,
+		"gear": hero.gear.duplicate(),
+		"terrain": hero.terrain,
+		"loot": hero.loot,
+		"hp": hero.hp,
+		"max_hp": hero.hp
+	}
+
+
+func collected(key: String, army) -> Dictionary:
+	var unit := officer(key, army)
+	unit.merge(army.equipped_stats(unit, unit.gear), true)
+	unit.side = 1
+	unit.sp = officers[key].sp
+	unit.enemyMagic = book[key].skills
+	unit.skills = book[key].skills
+	return unit
+
+
+func deploy(fight, party, key: String, absent := []):
 	var wave: Dictionary = waves[key]
 	var setup := {
 		"units": [], "form": wave.form, "near_water": wave.near_water, "near_trees": wave.near_trees
 	}
-	if key == "01":
-		setup.fire = 0x47
+	# 夷陵没有事先引水时，使用葫芦谷的逐人火攻档。破火后连火场都不装载。
+	if key == "01" and party.state.flags.get("wu", {}).get("water", 0) != Stage.Water.FLOODED:
+		setup.fire = 0x70
 	if wave.has("siege"):
 		setup.siege = wave.siege
+	elif wave.has("defense"):
+		setup.defense = wave.defense
 	for row in wave.units:
-		var hero: Dictionary = officers[row.id]
-		# 周鲂沿用底表的武器类别。分身共用原画，战位与谋略槽由战斗系统逐人创建。
-		var gear_key: String = hero.get("gearKey", hero.battleKey)
-		setup.units.append(
-			{
-				"id": gear_key.hex_to_int(),
-				"wu_id": row.id,
-				"wu_shadow": row.id == "ji" and not setup.units.is_empty(),
-				"title": row.name,
-				"battle_label": row.name,
-				"name": row.name,
-				"strength": hero.strength,
-				"iq": hero.iq,
-				"speed": hero.speed,
-				"ap": hero.ap,
-				"ac": hero.ac,
-				"hp": hero.hp,
-				"max_hp": hero.hp,
-				"enemyTP": row.enemyTP,
-				"enemyMagic": row.enemyMagic.duplicate()
-			}
-		)
+		if row.id in absent:
+			continue
+		var unit: Dictionary
+		if companies.has(row.id):
+			# 队长带原版骑兵、弓手或水军。兵种没有武将头像和个人图鉴。
+			unit = companies[row.id].duplicate(true)
+			unit.max_hp = unit.hp
+		else:
+			unit = officer(row.id, party)
+			unit.wu_shadow = row.id == "ji" and not setup.units.is_empty()
+		unit.battle_label = row.name
+		unit.title = row.name
+		unit.name = row.name
+		unit.enemyTP = row.enemyTP
+		unit.enemyMagic = row.enemyMagic.duplicate()
+		setup.units.append(unit)
+	# 守军不足五人时，与普通战斗一样不能维持原来的阵法。
+	if setup.units.size() < 5:
+		setup.form = 0
 	fight.start(party, GROUP, 0, {}, setup)

@@ -329,8 +329,8 @@ func use(e: Dictionary):
 		ui.alert(error)
 		return
 	var k: int = e.k
-	if ui.ui.wu.active and ui.host.index < 2 and k in [0x5c, 0x5d]:
-		ui.alert("舟中无法扎营")
+	if k in [0x5c, 0x5d] and ui.ui.campaign.ferry.canal.open_sea and ui.ui.campaign.ferry.canal.riding:
+		ui.alert("先靠岸才能扎营")
 		return
 	if k in [0x5c, 0x5d] and ui.host.index < 2:
 		# $A41A 两种营具同走 $8F13。先扣营具，等熄灯和宿屋曲结束再恢复。

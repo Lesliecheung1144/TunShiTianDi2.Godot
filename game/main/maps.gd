@@ -316,8 +316,6 @@ func refresh_language(font: Font):
 
 
 func _start_screen() -> void:
-	if front.wu.active:
-		return
 	var args := OS.get_cmdline_user_args()
 	var audit_mode := (
 		OS.has_feature("editor") and ("--weather" in args or "--layers" in args or "--audit" in args)
@@ -586,17 +584,12 @@ func open_map(
 		# $F2D4 → $BD00 切图、离开迷宫或读档时重新累计，不清除杀毒计和烟遁计。
 		# 只重绘宝箱与机关页时保留累计步数。
 		front.field.s.steps = 0
-		front.campaign.ferry.canal.reset(entry.code)
+		front.campaign.ferry.canal.reset(entry.code, front.wu.unlocked)
 		# 通关档会保留洛阳住宿标记。终曲只贯穿最后一次朝见和演职员表。
 		var flags: Dictionary = front.field.s.flags
-		bgm.finale = (
-			front.mode == front.Mode.ENDING
-			or (
-				front.campaign.chapter == 6
-				and not front.wu.active
-				and flags.get("luoyang_rest", false)
-				and not flags.get("end_done", false)
-			)
+		bgm.finale = front.mode == front.Mode.ENDING or (
+			front.campaign.chapter == 6
+			and flags.get("luoyang_rest", false) and not flags.get("end_done", false)
 		)
 		bgm.enter_map(int(art.bank), entry.code == "0C", keep_music)
 	_load_map_layers(entry, art)
@@ -727,12 +720,14 @@ func _place_at_entrance(entry: Dictionary, keep_trail: bool, priority: int) -> v
 
 
 # 原版跨海航线把船从 (425,148) 移到 (58,336)，两端沿用同一套存档坐标。
-# 进出村、存档还原和坐船都由实际落点选择显示层，不额外设置剧情标志。
+# 通关后大陆西南水域也能通船，同坐标由航行时所在的海域区分。
 const YAMATAI_AREA := Rect2i(0, 255, 128, 105)
 
 
 func sync_world_view():
 	var island := YAMATAI_AREA.has_point(Vector2i((pos / 16.).floor()))
+	if front.campaign.ferry.canal.open_sea:
+		island = front.field.s.flags.get("overseas", false)
 	if island == island_view:
 		return
 	island_view = island
@@ -885,17 +880,12 @@ func _draw_story_objects(code: String, use_stage: bool, origin: Vector2, scale_f
 			story.ferry.display(self, returning, use_stage, origin, scale_factor)
 		else:
 			story.ferry.hide()
-	if front.wu.active:
+	if front.wu.unlocked:
 		front.wu.voyage.display(use_stage, origin, scale_factor)
 	tomb.display(self, code, use_stage, origin, scale_factor)
 
 
 func _update_caption(entry: Dictionary, hdr: bool, lit: bool) -> void:
-	if front.wu.active:
-		# 东征的地点和下一步只在行军菜单查看，地图上保持与主线相同的画面。
-		caption_label.hide()
-		caption_label.text = ""
-		return
 	var debug_view := not home_enabled or overview or fly or layer_view > 0
 	caption_label.visible = panel.visible or (not hidden_hud and debug_view and not front.busy())
 	if not caption_label.visible:
@@ -938,7 +928,7 @@ func valid(p: Vector2) -> bool:
 		p.x >= 0
 		and p.y >= 0
 		and Rect2i(Vector2i.ZERO, grid.get_size()).has_point(k)
-		and grid.get_pixelv(k).g8 <= 9
+		and tile_flag(k) <= 9
 	)
 
 
@@ -983,8 +973,6 @@ func _input(event: InputEvent) -> void:
 		if event is InputEventKey and event.keycode in front.field.mapping:
 			get_viewport().set_input_as_handled()
 			return
-	if front.wu.active and not (event is InputEventKey and event.keycode == KEY_F9):
-		return
 	if event is InputEventKey and event.pressed and !event.echo:
 		_handle_shortcut(event)
 
@@ -1098,7 +1086,7 @@ func animate_dialogue(dt: float):
 
 
 func _process(dt):
-	if front.wu.active:
+	if front.wu.town.rain:
 		front.wu.town.update_rain(dt)
 	if grid and front.mode in [front.Mode.FIELD, front.Mode.TALK, front.Mode.COMMAND]:
 		front.field.count_time(dt)
@@ -1209,7 +1197,7 @@ func place_party(direction: Vector2):
 	if npc:
 		for d in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
 			var q: Vector2 = pos + d * 16
-			if not valid(q) or people.occupied(q) or grid.get_pixelv(Vector2i(q / 16)).g8 >= 8:
+			if not valid(q) or people.occupied(q) or tile_flag(Vector2i(q / 16)) >= 8:
 				continue
 			if doors.has(Vector2i(q / 16 + people.origin)):
 				continue
@@ -1225,7 +1213,7 @@ func form_up(direction := Vector2.DOWN, through_gate := false):
 	if not fly and not through_gate and people.occupied(pos):
 		for offset: Vector2 in [Vector2.DOWN, Vector2.UP, Vector2.LEFT, Vector2.RIGHT]:
 			var empty := pos + offset * 16
-			if valid(empty) and not people.occupied(empty) and grid.get_pixelv(Vector2i(empty / 16)).g8 < 8:
+			if valid(empty) and not people.occupied(empty) and tile_flag(Vector2i(empty / 16)) < 8:
 				pos = empty
 				direction = -offset
 				break
@@ -1365,7 +1353,9 @@ func try_step(point: Vector2, direction: Vector2, passable: bool):
 
 
 func tile_flag(cell: Vector2i) -> int:
-	return grid.get_pixelv(cell).g8 if Rect2i(Vector2i.ZERO, grid.get_size()).has_point(cell) else -1
+	# 通关后船能驶到原航线以外。远处补齐的山岸按画面通行，避免船从陆地上穿过去。
+	var surface: Image = visual_grid if front.campaign.ferry.canal.open_sea else grid
+	return surface.get_pixelv(cell).g8 if Rect2i(Vector2i.ZERO, surface.get_size()).has_point(cell) else -1
 
 
 # $95C2 查事件 $74、当前格和朝向。北门始终能退回五丈原。南边石墙及其后的
@@ -1376,7 +1366,7 @@ func _stone_path(cell: Vector2i, d: Vector2) -> bool:
 	if cell.y < STONE_EXIT.y:
 		return true
 	return (
-		d == Vector2.DOWN
+		(d == Vector2.DOWN or front.wu.unlocked)
 		and (cell == STONE_EXIT or cell == STONE_EXIT + Vector2i.DOWN)
 		and front.field.s.flags.get("bagua_done", false)
 	)
@@ -1392,32 +1382,33 @@ func start_step(d: Vector2):
 	var key := cell + Vector2i(origin[0], origin[1])
 	var flag := tile_flag(cell)
 	var link: Array = doors.get(key, [])
+	var other_map: bool = front.campaign.ferry.canal.open_sea and island_view != YAMATAI_AREA.has_point(cell)
+	if other_map:
+		# 邪马台和大陆西南共用坐标，不能触发另一张图的入口。
+		link = []
 	# 同一格的新野有三张不同阶段的门表，按当前章选择。
 	if key == Vector2i(233, 1160) and front.campaign.step >= 0 and front.campaign.middle_xinye():
 		link = [233, 1160, "3C", 24, 43, 0] if front.campaign.late_xinye() else [233, 1160, "3B", 15, 28, 0]
 	# 邻图也可能共用边界坐标，越界只允许明确的传送记录。
 	if flag == -1 and !link.is_empty() and int(link[5]) == 0:
 		link = []
-	if link.is_empty() and flag == 8:
+	if not other_map and link.is_empty() and flag == 8:
 		link = doors.get(key - Vector2i.RIGHT, [])
 	# 大地图的普通陆地不能触发双向传送。旧门表在柴桑渡南侧的路和草地上仍有两个营地入口。
 	if not link.is_empty() and index < 2 and int(link[5]) == 1 and flag >= 0 and flag < 8:
 		link = []
 	# 日版 $BD49–$BD68 只跳过廖化森林入口的传送。交酒并答应救人前，这格仍能经过。
 	if key == Vector2i(169, 1179) and front.campaign.step >= 0:
-		if front.campaign.chapter < 6 or not front.field.s.flags.get("wine_given", false):
+		if not front.wu.unlocked and (front.campaign.chapter < 6 or not front.field.s.flags.get("wine_given", false)):
 			link = []
 	facing[0] = d
-	if front.wu.active:
-		front.wu.step(q, cell, d, flag, link)
-		return
 	if front.campaign.before_step(cell, d, link):
 		return
 	var canal = front.campaign.ferry.canal
 	if canal.can_enter(q, flag):
 		try_step(q, d, true)
 		return
-	if canal.riding and flag >= 0 and flag < 8:
+	if canal.riding and flag >= 0 and (flag < 8 or (canal.open_sea and not link.is_empty())) and not people.occupied(q):
 		canal.disembark(self, d)
 	if maps[index].code == "67" and front.campaign.step >= 0:
 		if not _stone_path(cell, d):
@@ -1495,7 +1486,7 @@ func backtrack():
 		if town == "1B":
 			# $ABE1 未得到胡班放行时只退回南面。$A658 家书改回关口格。
 			back = Vector2i(279, 108 if story.chapter > 2 or story.step >= story.Two.Step.QIN_QI else 109)
-		if story.chapter == 6:
+		if story.chapter == 6 and not front.wu.unlocked:
 			if town == "9C" and story.step == story.Six.Step.SHU and not flags.get("ma_done", false):
 				back.y = 124
 			if town == "82" and not flags.get("bo_done", false):
@@ -1515,7 +1506,10 @@ func backtrack():
 	open_map(saved[0], true)
 	pos = saved[1]
 	# 姜维的候场格在安定南门。出城即交战，保留玩家原来的回程格，避免整队被挤走一格。
-	if (from_anding and people.by_role(282)) or (valid(pos) and grid.get_pixelv(Vector2i(pos / 16)).g8 == 8):
+	if (
+		(from_anding and people.by_role(282))
+		or (valid(pos) and tile_flag(Vector2i(pos / 16)) == 8)
+	):
 		place_party(exit_face)
 	else:
 		form_up(exit_face)
@@ -1663,16 +1657,13 @@ func walk(d: Vector2, dt: float, speed: int):
 # 日版 $F5D2 完成行军效果之后才执行到达事件、门和转向指令。
 # 有提示时在末页关闭后回到这里，不能让到期提示吃掉一次传送或强制移动。
 func finish_landing() -> bool:
-	if front.wu.active:
-		front.wu.landed()
-		return gate_delay <= 0 and not front.busy()
 	var travel := returning or not pending.is_empty()
 	var previous: String = maps[index].code
 	if travel and front.campaign.before_travel():
 		return false
 	arrive()
 	var canal = front.campaign.ferry.canal
-	if canal.active and not canal.riding and pos == canal.moored:
+	if canal.active and not canal.riding and pos == canal.moored and tile_flag(Vector2i(pos / 16.)) == 10:
 		canal.collect(self)
 		return false
 	if front.campaign.arrived(previous, travel):

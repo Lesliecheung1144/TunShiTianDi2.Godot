@@ -119,6 +119,9 @@ func finish():
 		ui.title()
 		return
 	ui.change(ui.Mode.FIELD)
+	if ui.wu.active:
+		host.people.reset(host, host.maps[host.index])
+		host.refresh()
 	host.bgm.return_to_map()
 
 

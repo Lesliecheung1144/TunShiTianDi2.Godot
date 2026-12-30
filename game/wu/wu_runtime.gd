@@ -1,50 +1,46 @@
 extends RefCounted
-## 灭吴只在独立的 MapBrowser 内行走。原界面的地图、引擎随机序列、剧情栈和未保存队伍都留在原处。
+## 灭魏后的江东故事。队伍、钱粮、地图栈、随机数和存读档完全沿用主游戏。
+const Peace = preload("res://game/wu/wu_peace.gd")
 const Stage = preload("res://game/wu/wu_stages.gd")
 const Cast = preload("res://game/wu/wu_cast.gd")
-const Archive = preload("res://game/wu/wu_archive.gd")
 const Army = preload("res://game/state/army.gd")
 const Battle = preload("res://game/battle/battle.gd")
-# 夷陵、南郡和行宫使用城池背景。只有江夏、柴桑的城门战计算城防。
-const SCENERY := {"01": 5, "02": 5, "04": 8, "ST": 0, "JS": 0, "06": 5, "07A": 0, "07B": 3}
-const FRIENDS := {"刘备": 1, "诸葛亮": 8, "关羽": 2}
+const SCENERY := {
+	"01": 5, "02": 5, "04": 8, "ST": 0, "JS": 0, "06": 5, "07A": 0, "07B": 3, "CC": 5, "WL": 3
+}
+const FRIENDS := {"刘备": 1, "诸葛亮": 8, "关羽": 2, "张飞": 3, "赵云": 11, "姜维": 18}
 var ui
 var host
 var field
-var parent_ui
-var session
-var active: bool:
-	get:
-		return parent_ui != null
-var archive := Archive.new()
 var cast := Cast.new()
-var menu := preload("res://game/wu/wu_menu.gd").new()
-var road := preload("res://game/wu/wu_march.gd").new()
 var shiting := preload("res://game/wu/wu_shiting.gd").new()
 var voyage := preload("res://game/wu/wu_voyage.gd").new()
+var quests := preload("res://game/wu/wu_quests.gd").new()
+var residents := preload("res://game/wu/wu_residents.gd").new()
 var town := preload("res://game/wu/wu_town.gd").new()
 var progress: Dictionary:
 	get:
-		return archive.progress
-var chapter: Dictionary:
+		return field.s.flags.get("wu", {})
+var unlocked: bool:
 	get:
-		return cast.chapters[progress.stage - 1]
-var encounter_text: Dictionary:
+		return field != null and Stage.complete(field.s) and ui.mode != ui.Mode.ENDING
+var active: bool:
 	get:
-		if progress.stage == Stage.SHITING and Stage.warned(progress):
-			return chapter.counter
-		return chapter
-var between := false
+		return field != null and field.s.get("flags", {}).has("wu")
+# 复用原有复命标记，旧通关记录也能直接重游。
+var roaming: bool:
+	get:
+		return active and progress.has("06") and progress.has("reported")
+var between: bool:
+	get:
+		return active and progress.has("07A") and not progress.has("07B")
 var wave := ""
+# 只在本次接战中生效。旧档的借风、问潮标记不再影响先手。
+var drum_raid := false
+var chasing_lu := false
+var walking := false
 var _speakers := []
-var knocks_left := 0
-var _knock_wait := 0.
 var _after := Callable()
-var _visible_layers := []
-var _process_mode := 0
-var _loaded_state := {}
-var _saved_party := {}
-var _loaded_party := {}
 var speaking: bool:
 	get:
 		return not _speakers.is_empty()
@@ -54,396 +50,273 @@ func setup(front):
 	ui = front
 	host = ui.host
 	field = ui.field
-	if not active:
-		archive.setup(field)
-	for part in [menu, shiting, road, town, voyage]:
+	for part in [shiting, town, voyage, residents, quests]:
 		part.ui = front
 
 
-# 唯一入口是玩家确认读取成功的普通存档。原结局、返回现场、测试还原都不触发。
-func from_slot(slot: int):
-	if active or is_instance_valid(session):
+func reset_visit():
+	wave = ""
+	drum_raid = false
+	chasing_lu = false
+	walking = false
+	_speakers.clear()
+	_after = Callable()
+	town.visited.clear()
+	if town.rain:
+		town.rain.hide()
+	voyage.reset()
+
+
+func from_slot():
+	# 旧的通关记录第一次在洛阳接诏。已出发、暂缓或在别处存下的记录均原地继续。
+	if active or not Stage.complete(field.s) or field.s.flags.has("deferred_wu"):
 		return
-	_loaded_state = {}
-	if not Archive.complete(field.s):
-		return
-	var saved: Dictionary = archive.records.read(slot)
-	if not Archive.complete(saved.get("state", {})):
-		return
-	archive.bind(slot, saved)
-	_audience()
-	_loaded_state = field.s
-	_saved_party = _formation(saved.state)
-	_loaded_party = _formation(field.s)
+	if ui.campaign.code == "9A":
+		_invitation()
+
+
+func _invitation():
 	cast.prepare()
-	_report(_saved_party)
+	speak(
+		cast.opening,
+		func():
+			ask(
+				"领兵东征？",
+				_depart,
+				func():
+					field.s.flags.deferred_wu = true
+					quote("刘备｜也好，先去整顿兵马。准备好了，来找朕或殿东的传令兵。")
+			)
+	)
 
 
-func _formation(s: Dictionary) -> Dictionary:
-	return {"order": s.order.duplicate(), "advisor": s.advisor, "form": s.form}
-
-
-func _report(original: Dictionary):
-	if progress.party.is_empty():
-		speak(cast.opening, _propose.bind(original))
-	else:
-		speak([["刘备", _last_report()]], _propose.bind(original))
-
-
-func _last_report() -> String:
-	if progress.road == "homeward":
-		return "船还在柴桑渡等着。丞相，早日回洛阳吧。"
-	var settled: bool = progress.rain if progress.stage == Stage.MARKET else progress.victory
-	var reached_bridge: bool = progress.stage == Stage.CHAISANG and settled and Stage.passed_east(progress)
-	if reached_bridge or progress.road in ["east_back", "huichai"]:
-		return cast.reports[Stage.JIASHI - 1][1]
-	if progress.stage == Stage.SHITING:
-		if not progress.oath:
-			return "周鲂在东村候着。去见一见他，听听他怎么说。"
-		if Stage.warned(progress):
-			return cast.reports[Stage.JIASHI - 1][1] if settled else "前军已往夹石。芦苇装上车，就去村东会会周鲂。"
-		if not settled and progress.intel == Stage.Intel.ORDER:
-			return "夹石的军令还在你手里。要不要遣人送信，丞相斟酌吧。"
-	return cast.reports[progress.stage - 1][int(settled)]
-
-
-func _propose(original: Dictionary):
-	var question := "即刻出征，平定东吴？"
-	if not progress.party.is_empty():
-		question = (
-			"回访柴桑吗？"
-			if progress.stage == Stage.MARKET or (progress.stage == Stage.PALACE and progress.victory)
-			else "继续东征吗？"
-		)
-	ask(question, _unroll.bind(original), func(): speak([["刘备", "待你准备妥当，再来找殿东的军士传令。"]]))
-
-
-# 只在已绑定的通关档开放传令。刘备自己的结局重播和未通关的普通对白保持原样。
-func messenger(slot: int) -> bool:
-	if slot != 479 or ui.campaign.code != "9A" or active or is_instance_valid(session):
-		return false
-	if not is_same(_loaded_state, field.s) or not Archive.complete(field.s):
-		return false
-	# 旧通关档可能因留守判定暂时隐藏姜维。若玩家重新排过队，就采用新的编成。
-	_report(_saved_party if _formation(field.s) == _loaded_party else _formation(field.s))
-	return true
-
-
-# 结局的 9A 殿、(7,6) 朝北。别处留下的旧档也要能正常出殿、出城。
-func _audience():
-	# 同在洛阳殿内的旧记录也可能从其他城池转入。按原结局重建两级回程点。
-	ui.campaign.ferry.sailing = false
+func _depart():
+	field.s.flags.erase("deferred_wu")
+	field.s.flags.wu = Stage.START.duplicate(true)
+	field.s.flags.recovery = 4
 	host.bgm.finale = false
-	host.bgm.set_aboard(false)
-	host.history.clear()
-	host.append_world_return("8C")
-	host.history.append([host.by_code["8C"], center(Vector2i(23, 9)), Vector2.DOWN])
-	if host.index != host.by_code["9A"]:
-		host.open_map(host.by_code["9A"], true)
-	host.pos = center(Vector2i(7, 6))
-	host.form_up(Vector2.UP, true)
-	host.refresh()
-
-
-# 回朝后在主线重新存档时，把这支队伍的独立进度一并带过去。
-func saved_to(slot: int) -> bool:
-	if active or not is_same(_loaded_state, field.s) or not Archive.complete(field.s):
-		return true
-	var saved: Dictionary = archive.records.read(slot)
-	if not Archive.complete(saved.get("state", {})):
-		return false
-	var previous := progress
-	archive.bind(slot, saved)
-	if previous.party.is_empty():
-		return true
-	archive.progress = previous
-	return archive.save()
-
-
-func _unroll(original := {}):
-	if active or is_instance_valid(session) or not is_same(_loaded_state, field.s):
-		return
-	var resume: bool = not progress.party.is_empty()
-	var record: Dictionary = progress.party if resume else archive.records.snapshot().duplicate(true)
-	var removed := []
-	if not resume:
-		var s: Dictionary = record.state
-		# 读档迁移可能把留守的姜维移回编成所。只在东征队中还原存档队列，装备仍用迁移后的数据。
-		var pool: Array = s.order + s.reserve
-		if (
-			original.order.size() <= Army.Deployment.limit(s)
-			and original.order.all(func(k): return k in pool)
-		):
-			s.order = original.order.duplicate()
-			s.reserve = pool.filter(func(k): return k not in s.order)
-			s.form = original.form
-			s.advisor = original.advisor
-		for id in s.order.duplicate():
-			if id in Archive.GUESTS or id == Army.LADY:
-				removed.append(field.army.who(id))
-				s.order.erase(id)
-				s.reserve.append(id)
-		if s.order.is_empty() and menu.available(s).is_empty():
-			speak([["刘备", "眼下无人领兵。待调齐部将，再来复命。"]])
-			return
-		if s.order.is_empty():
-			var id: int = menu.available(s).front()
-			s.reserve.erase(id)
-			s.order.append(id)
-	session = load("res://game/maps.tscn").instantiate()
-	session.home_enabled = true
-	session.map_library = host.MapLibrary.new(session.game_data, host.map_library)
-	session.get_node("Music").settings_path = ""
-	var other = session.front.wu
-	other.parent_ui = ui
-	other.archive = archive
-	other.cast = cast
-	ui.refresh_touch()
-	_process_mode = host.process_mode
-	host.process_mode = Node.PROCESS_MODE_DISABLED
-	_visible_layers.clear()
-	for layer in [host, ui, host.overlay, field.crt]:
-		if layer.visible:
-			_visible_layers.append(layer)
-			layer.hide()
-	host.bgm.stop()
-	host.get_parent().add_child(session)
-	other.start(record, resume, removed)
-
-
-func start(record: Dictionary, resume: bool, removed: Array):
-	host.bgm.inherit_audio(parent_ui.host.bgm)
-	host.bgm.song(host.bgm.WU_BATTLE)
 	host.bgm.late_chapter = true
-	host.bgm.finale = false
-	if resume:
-		restore()
-		return
-	field.army.state = record.state.duplicate(true)
-	for id in field.s.order + field.s.reserve:
-		if id not in Archive.GUESTS:
-			field.army.replenish(id)
-	field.s.spent = 0
-	field.s.form = 0 if field.s.form >= 7 else field.s.form
-	if not field.s.advisor in field.s.order:
-		field.s.advisor = 0
-	field.s.erase("march_slots")
-	progress.party = record
-	# 殿东军士传令和初次接旨都从主队站立的格子起步。
-	var origin := Vector2i(parent_ui.host.pos / 16.)
-	var facing: Vector2 = parent_ui.host.facing[0]
-	road.open("hall", [origin.x, origin.y, int(facing.x), int(facing.y)])
-	if not archive.disk_error:
-		var rows := []
-		if not removed.is_empty():
-			rows.append(["诸葛亮", "、".join(removed) + "暂留营中。随身装备，仍由本人保管。"])
-		if field.s.order.size() < Army.Deployment.FRONT and not menu.available(field.s).is_empty():
-			rows.append(["诸葛亮", "营中尚有将士候命。出战之前，可往编成所调遣。"])
-		if not rows.is_empty():
-			speak(rows)
+	host.bgm.return_to_map()
+	residents.populate(ui.campaign.code)
+	town.populate(ui.campaign.code)
+	host.refresh()
+	speak([["刘备", "关羽、张飞、关兴已交还守印。可到各城的编成所调遣。"], ["军士", "洛阳西北，过荥阳关到孟津。只能在渡口上下船，沿途须自行掌舵。"]])
 
 
-func leave():
-	if not active or host.is_queued_for_deletion():
-		return
-	host.bgm.stop()
-	host.process_mode = Node.PROCESS_MODE_DISABLED
-	ui.hide()
-	host.hide()
-	field.crt.hide()
-	host.overlay.hide()
-	ui.siege.start(ui.siege.Part.IDLE)
-	var parent = parent_ui.wu
-	parent.session = null
-	for layer in parent._visible_layers:
-		layer.show()
-	parent._visible_layers.clear()
-	parent_ui.host.process_mode = parent._process_mode
-	host.queue_free()
-	ui.refresh_touch()
-	parent_ui.host.gate_delay = .12
-	parent_ui.change(ui.Mode.FIELD)
-	parent_ui.host.bgm.return_to_map()
+func talk(slot: int) -> bool:
+	var code: String = ui.campaign.code
+	if not active:
+		if (
+			code == "9A"
+			and Stage.complete(field.s)
+			and (slot == 479 or (slot == 475 and field.s.flags.has("deferred_wu")))
+		):
+			_invitation()
+			return true
+		return false
+	if roaming:
+		var line := Peace.visit(self, code, slot)
+		if line:
+			quote(line)
+			return true
+	if code == "9A" and slot in [476, 477, 478]:
+		_palace_guard(slot)
+		return true
+	if code == "9A" and slot == 475:
+		if progress.has("06"):
+			ask("向陛下复命？", report_home, func(): quote("刘备｜沿江的事还没办完，就再去看看吧。"))
+		else:
+			quote("刘备｜把人救回来。若能让两军收刀，那就更好了。")
+		return true
+	if code in ["00", "01"] and slot == town.LU_XUN:
+		if ui.campaign.ferry.canal.riding:
+			quote("渡卒｜陆逊就在岸边。请从夷陵渡上岸，再去找他。")
+		else:
+			lure()
+		return true
+	if quests.talk(slot):
+		return true
+	if code == "26" and shiting.talk(slot):
+		return true
+	return town.talk(slot)
 
 
-func close_story():
-	if wave == "06":
-		town.end_confession()
-		speak(cast.after_wu)
+func _palace_guard(slot: int):
+	if progress.has("06"):
+		quote({476: "关羽｜江夏往来的商船，比兵船多了。", 477: "张飞｜天下太平了。大哥，这回总能喝两杯了吧！", 478: "关兴｜城东大路上，都是回乡的车马。"}[slot])
+	elif slot == 476:
+		quote("关羽｜子敬答应的事，从不食言。" if progress.has("banquet") else "关羽｜若要赴江夏之会，算关某一个。")
+	elif slot == 477:
+		quote("张飞｜东征还缺人手？去编成所说一声，俺就来！")
+	else:
+		quote("关兴｜出城往西北，过荥阳关，再往北就是孟津渡。")
 
 
 func report_home():
-	# 抵达孟津渡后才回殿复命。日后重访从旧市开始，避免再次自动上船。
-	var home = parent_ui.wu
-	progress.road = ""
-	progress.cell = [24, 43, 0, -1]
-	var saved := archive.save()
-	# 日版开场点名出征队首。回到主界面之前取名，避免读到留守的队伍。
+	progress.reported = true
 	var rows: Array = cast.epilogue.duplicate(true)
 	var leader: String = field.army.speaker_name()
-	if leader in ["", "刘备"]:
-		rows[0][1] = "诸位，都辛苦了！"
-	else:
-		var welcome: String = ui.campaign.FieldDialogue.with_leader("刘备：" + rows[0][1], leader)
-		rows[0][1] = welcome.trim_prefix("刘备：")
-	ui.change(ui.Mode.FIELD)
-	leave()
-	home._audience()
-	parent_ui.soften_travel()
-	if not saved:
-		rows = rows + [["旁白", "灭吴进度写入失败。请检查存档目录和可用空间。"]]
-	# 返程后由主界面继续片尾，东征地图会在本帧结束时释放。
-	home.speak(rows, parent_ui.ending.start.bind(true))
+	rows[0][1] = "诸位，都辛苦了！" if leader in ["", "刘备"] else rows[0][1].replace("{self}", leader)
+	var message := [["诸葛亮", "孙权已解剑听审，江东诸郡交还印绶。" if progress.has("trial") else "孙权已死，江东诸郡归附。"]]
+	if Stage.convoy(progress):
+		message.append(["刘备", "三百辆车，一辆不少。好！"])
+	if progress.has("family"):
+		message.append(["军士", "南郡那家人送来一尾鱼，说是今年头一网。"])
+	if progress.has("07B"):
+		message.append(["军士", "柴桑来报，城里已落了透雨。"])
+	speak(message + rows, func(): ui.ending.start())
 
 
-# 整备记录、撤退和战败都从最近的安全格恢复。中断在赤壁的记录另接上拦截或续航。
-func restore(from_battle := false):
-	field.army.state = progress.party.state.duplicate(true)
-	if road.active:
-		road.open(progress.road, progress.cell.duplicate())
-		if from_battle:
-			host.blocked_direction = host.facing[0]
-	elif not from_battle and not progress.victory and progress.stage in road.GATES:
-		road.open(road.GATES[progress.stage], [], true)
-	elif not from_battle and progress.stage == Stage.CHIBI:
-		enter(Stage.CHIBI, progress.victory)
-		if not archive.disk_error:
-			voyage.action()
-	else:
-		enter(progress.stage, progress.victory, progress.cell.duplicate())
+func objective() -> String:
+	if roaming:
+		var optional: String = quests.hint(ui.campaign.code)
+		if optional.is_empty():
+			optional = town.hint(ui.campaign.code)
+		return ("故地重游" if optional.is_empty() else optional) + " · 天下太平"
+	var local: String = quests.hint(ui.campaign.code)
+	if local.is_empty():
+		local = town.hint(ui.campaign.code)
+	if local.is_empty():
+		# 暂缓接令的旧档也可能已乘过船，在洛阳接令时仍应指向孟津。
+		var at_start: bool = ui.campaign.code in ["9A", "8C", "1B"]
+		var departed: bool = ui.campaign.ferry.canal.riding or (not at_start and field.s.flags.has("moored"))
+		local = Stage.hint(progress, departed)
+	return local + " · 东征"
 
 
-func checkpoint() -> bool:
-	if between or field.combat or host.pos != host.dest or ui.mode == ui.Mode.SAIL:
+func arrived(code: String):
+	# 沿用主线的复归地点。没有打下来的城不得成为战败后的落点。
+	var places := {"41": 12, "42": 13, "38": 9, "37": 10, "8C": 4, "9A": 4}
+	if code in places:
+		field.s.flags.recovery = places[code]
+
+
+func before_step(cell: Vector2i, direction: Vector2) -> bool:
+	if ui.campaign.code not in ["00", "01"]:
 		return false
-	var xy := Vector2i(host.pos / 16.)
-	var dir: Vector2 = host.facing[0]
-	progress.cell = [xy.x, xy.y, int(dir.x), int(dir.y)]
-	progress.party.state = field.s.duplicate(true)
-	return archive.save()
-
-
-# 进城、走陆路和赤壁水战都从这里装入同一份队伍。只有城内重进需要重置居民。
-func prepare_site(stage: int, victory: bool, route := "") -> bool:
-	between = false
-	progress.road = route
-	progress.stage = stage
-	progress.victory = victory
-	road.directions.clear()
-	town.visited.clear()
-	voyage.reset()
-	field.update_walk()
-	var scene: String = road.leg.get("scene", "00") if road.active else chapter.scene
-	if (road.active or stage == Stage.CHIBI) and host.grid and host.index == host.by_code[scene]:
+	var gate := guard(cell)
+	if gate.is_empty():
 		return false
-	host.open_map(host.by_code[scene], true)
+	if host.first_contact(direction):
+		challenge_gate(gate)
 	return true
 
 
-func position_party(point: Vector2i, dir: Vector2, saved: Array, at_gate := false) -> Vector2i:
-	if saved.size() == 4:
-		var cell := Vector2i(saved[0], saved[1])
-		var site = road if road.active else town
-		if site.can_resume(cell):
-			point = cell
-			dir = Vector2(saved[2], saved[3])
-	if road.active and (at_gate or road.guarded(point)):
-		point = road.before_gate()
-		dir = Vector2(road.directions.get(point, Vector2i(dir)))
-	host.pos = center(point)
-	host.form_up(dir, road.active)
-	return point
+func guard(cell: Vector2i) -> String:
+	if host.island_view:
+		return ""
+	if cell == Stage.YILING_BANK and not progress.has("01") and not progress.has("06"):
+		return "01"
+	if cell == Stage.JIANGXIA_GATE and not progress.has("03") and not progress.has("06"):
+		return "03"
+	if cell == Stage.CHAISANG_GATE and not progress.has("05"):
+		return "05"
+	return ""
 
 
-func enter(stage: int, victory := false, cell := []):
-	if stage in [Stage.SHITING, Stage.JIASHI]:
-		shiting.resume(stage, victory, cell)
-		return
-	var changed := prepare_site(stage, victory)
-	position_party(Vector2i(chapter.entry[0], chapter.entry[1]), Vector2.UP, cell)
-	if stage == Stage.CHIBI:
-		voyage.aboard(host.facing[0])
-	else:
-		town.populate()
-	ready_to_walk(changed)
-
-
-func ready_to_walk(transition: bool) -> bool:
-	host.fly = false
-	host.blocked_direction = Vector2.ZERO
-	host.gate_delay = .12
-	field.pages.clear()
-	field.home_load = false
-	field.combat = false
-	ui.change(ui.Mode.FIELD)
-	if transition:
-		ui.soften_travel()
-	return save_checkpoint()
-
-
-func save_checkpoint() -> bool:
-	if checkpoint():
+func investigate() -> bool:
+	if quests.investigate():
 		return true
-	speak([["旁白", "灭吴进度写入失败。请检查存档目录和可用空间，在营中重新记录。"]])
-	return false
+	if ui.campaign.code == "26":
+		return shiting.investigate()
+	if ui.campaign.code not in ["00", "01"]:
+		return false
+	var direction: Vector2 = host.facing[0]
+	var gate := guard(Vector2i(host.pos / 16.) + Vector2i(direction))
+	if gate.is_empty():
+		return false
+	challenge_gate(gate)
+	return true
+
+
+func challenge_gate(key: String):
+	if key == "01":
+		lure()
+		return
+	# 取得印样可以直接交鲁肃辨认，冀州核印仍是可走的旧路线。
+	if key == "03" and (progress.has("seal") or progress.has("copy") or (progress.has("01") and progress.has("02"))):
+		var proof := "连木牌都找到了……"
+		if progress.has("copy"):
+			proof = "冀州那张放行牒……"
+		elif progress.has("seal"):
+			proof = "这印样正是孙家的私印。"
+		speak(
+			[["鲁肃", proof + "西门那夜的事，终究瞒不住。"], ["诸葛亮", "子敬，若想保住这本值宿簿，先把城门打开。"]],
+			func(): ask("独自赴席，请鲁肃开城？", _banquet, func(): challenge("03"))
+		)
+		return
+	var c := chapter(key)
+	speak(c.intro, func(): challenge(key))
+
+
+func _banquet():
+	var rows := [
+		["关羽在场 · 关羽", "子敬，某只带一口刀。把簿子拿来吧。"],
+		["关羽不在 · 诸葛亮", "子敬，酒已温好。簿子呢？"],
+		["鲁肃", "在壶底下。弓手出西门用的是二公子的印。我这就开城。"]
+	]
+	progress["03"] = true
+	progress.banquet = true
+	speak(rows)
+
+
+func lure():
+	var lu = host.people.by_slot(town.LU_XUN)
+	if lu:
+		lu.face = -host.facing[0]
+	var rows: Array = chapter("01").intro.duplicate()
+	if progress.has("05"):
+		rows = [["陆逊", "要找船家那半块木牌？随我进城拿。"]]
+	if town.can_pray():
+		rows.append(["诸葛亮", "南街的柴垛浇过油。待我用六甲天书求一场雨。"])
+		speak(rows, func(): ask("求雨后追击陆逊？", town.flood.bind(true, chase_lu), func(): quote(chapter("01").no)))
+		return
+	if progress.water != Stage.Water.FLOODED:
+		var warning := "水船到了，还得去东南开闸。" if progress.water == Stage.Water.BOATS else "可去南郡借水船，在夷陵东南开闸。"
+		rows.append(["军士", "南街有油！" + warning])
+	speak(rows, func(): ask("随陆逊追入城中？", chase_lu, func(): quote(chapter("01").no)))
+
+
+func chase_lu():
+	var lu = host.people.by_slot(town.LU_XUN)
+	var step := Stage.YILING_BANK - Vector2i(host.pos / 16.)
+	var route := "LLLLLLLLDDD" if step == Vector2i.UP else "DDLLLLLLLLD"
+	var walk = ui.campaign.walk_scene
+	walk.start()
+	walk.add_person(lu, route, 0, 2, true)
+	walk.party = (
+		{Vector2i.RIGHT: "R", Vector2i.UP: "U", Vector2i.DOWN: "D", Vector2i.LEFT: "L"}[step] + route
+	)
+	walk.delay = 16
+	walk.end_tick = walk.delay + walk.party.length() * walk.party_frames
+	chasing_lu = true
+	host.people.finish()
+	ui.change(ui.Mode.APPROACH)
+	host.refresh()
+
+
+func spring_ambush():
+	chasing_lu = false
+	host.append_world_return("41")
+	host.open_map(host.by_code["41"], true)
+	host.pos = center(Vector2i(9, 28))
+	host.form_up(Vector2.UP, true)
+	arrived("41")
+	town.deploy_lu()
+	engage("01")
+
+
+func finish_walk() -> bool:
+	if not walking:
+		return false
+	walking = false
+	town.populate(ui.campaign.code)
+	host.refresh()
+	return true
 
 
 static func center(cell: Vector2i) -> Vector2:
 	return Vector2(cell) * 16. + Vector2(8, 8)
-
-
-# 东征城镇和东村只开放脚本指定的出口，不触发主线传送。
-static func can_walk(flag: int, link: Array) -> bool:
-	return flag >= 0 and flag < 8 and link.is_empty()
-
-
-func step(point: Vector2, cell: Vector2i, d: Vector2, flag: int, link: Array):
-	if road.active:
-		road.step(point, cell, d, flag, link)
-	elif progress.stage != Stage.CHIBI:
-		town.step(point, cell, d, flag, link)
-
-
-func landed():
-	if road.active and road.landed():
-		return
-	ui.finish_step(false)
-
-
-func area_title() -> String:
-	if road.key == "east_in":
-		return cast.village.title
-	if road.key in ["east_back", "huichai"]:
-		return "柴桑东村 · 护粮回城"
-	return chapter.title
-
-
-func objective() -> String:
-	if road.in_village():
-		return shiting.hint()
-	if road.active:
-		return road.hint()
-	return voyage.hint() if progress.stage == Stage.CHIBI else town.hint()
-
-
-func action(accept: bool):
-	if accept:
-		if not road.active and progress.stage == Stage.CHIBI:
-			voyage.action()
-			return
-		if road.guarded(Vector2i(host.pos / 16.) + Vector2i(host.facing[0])):
-			road.challenge_gate()
-			return
-		if road.in_village() and shiting.investigate():
-			return
-		var id: int = host.people.begin(host)
-		if id >= 0:
-			if road.active:
-				road.talk(id)
-			else:
-				town.talk(id)
-			return
-	menu.camp()
 
 
 func quote(pair: String, next := Callable()):
@@ -470,7 +343,7 @@ func _dialogue_pages(rows: Array) -> Array:
 	for index in rows.size():
 		var row: Array = rows[index]
 		var mark: String = row[0]
-		if mark.begins_with("关羽"):
+		if mark.begins_with("关羽在场") or mark.begins_with("关羽不在"):
 			var ids := Army.Deployment.battle_ids(field.s, Cast.GROUP)
 			if ("不在" in mark) == (2 in ids):
 				continue
@@ -512,26 +385,11 @@ func present_page():
 			shiting.cut_hair()
 		"伏兵 · 周鲂", "伏兵 · 旁白":
 			town.reveal_ambush()
-	knocks_left = 3 if who[3] == "敲舱 · 旁白" else 0
 	var cue: int = 0x2f if "通鼓" in who[3] else host.sfx.CONFIRM
-	if knocks_left:
-		_knock_wait = 0.
-		advance_knocks(0.)
-		cue = -1
 	ui.present_dialogue(ui.pages[ui.page], who[0], who[1], who[2], cue)
 
 
-func advance_knocks(dt: float):
-	# 沿用原卡短促的碰撞声，随本页对白计时，翻页即止。
-	_knock_wait -= dt
-	while knocks_left > 0 and _knock_wait <= 0.:
-		host.sfx.play(host.sfx.WALL)
-		knocks_left -= 1
-		_knock_wait += .23
-
-
 func after_talk():
-	knocks_left = 0
 	ui.box.right_side = false
 	_speakers.clear()
 	var next := _after
@@ -550,26 +408,29 @@ func ask(question: String, yes: Callable, no := Callable()):
 	)
 
 
-func challenge():
-	ask(encounter_text.prompt, accept_battle, func(): quote(chapter.no))
+func chapter(key: String) -> Dictionary:
+	return cast.chapters["07" if key in ["07A", "07B"] else key]
 
 
-func accept_battle():
-	if between:
-		wave = "07B"
-		encounter()
-		return
-	if not save_checkpoint():
-		return
-	wave = chapter.waves[0]
-	if wave == "01":
-		road.chase_lu()
-		return
-	if wave == "02":
+func script(key: String) -> Dictionary:
+	var c := chapter(key)
+	if key == "ST" and Stage.warned(progress):
+		return c.counter
+	return c.second if key == "07B" else c
+
+
+func challenge(key: String):
+	var c := script(key)
+	ask(c.prompt, func(): engage(key), func(): quote(chapter(key).no))
+
+
+func engage(key: String, intercept := false):
+	wave = key
+	drum_raid = key == "04" and intercept
+	if key == "02":
 		town.reveal_ambush()
-	# 挑开米袋、石亭伏兵现身、殿上对质在地图上演。军令和交锋留到战场亮起。
-	if encounter_text.has("prelude"):
-		speak(encounter_text.prelude, encounter)
+	if script(key).has("prelude"):
+		speak(script(key).prelude, encounter)
 	else:
 		encounter()
 
@@ -578,93 +439,157 @@ func encounter():
 	ui.encounter(Cast.GROUP)
 
 
+func is_event(group: int) -> bool:
+	return group == Cast.GROUP and not wave.is_empty()
+
+
 func deploy() -> int:
-	cast.deploy(field.fight, field.army, wave)
+	var absent := []
+	if wave == "05":
+		if Stage.convoy(progress):
+			absent.append("ci")
+		if progress.has("WL"):
+			absent.append("gan")
+	if wave == "02" and progress.has("CC"):
+		absent.append("ding")
+	if wave == "06":
+		if Stage.convoy(progress):
+			absent.append("lu")
+		if progress.has("banquet"):
+			absent.append("su")
+	cast.deploy(field.fight, field.army, wave, absent)
 	return ui.battlefield.CITY if field.fight.city_siege else SCENERY[wave]
 
 
 func opening_lines() -> Array:
-	return _dialogue_pages(chapter.second.lines if wave == "07B" else encounter_text.lines)
+	var lines: Array = script(wave).lines
+	if wave == "01" and progress.water == Stage.Water.FLOODED:
+		lines = chapter(wave).quenched
+	if wave == "05" and (Stage.convoy(progress) or progress.has("WL")):
+		lines = [["周泰", "援军没到？那就由我们守门！"]]
+	if wave == "02" and progress.has("CC"):
+		lines = [["吕蒙", "丁奉还没到？咱们先动手！"]]
+	if drum_raid:
+		lines = [["韩当", "鼓船被截，火船还没解缆！"], ["黄盖", "来不及了，快回船迎敌！"]]
+	if wave == "06" and (progress.has("banquet") or Stage.convoy(progress)):
+		lines = lines.duplicate()
+		if progress.has("banquet"):
+			lines.push_front(["鲁肃", "那天在江夏，我已答应不再动刀。"])
+		if Stage.convoy(progress):
+			lines.push_front(["陆逊", "粮车后面跟着的是百姓。臣要去守西市。"])
+	return _dialogue_pages(lines)
 
 
 func first_move() -> int:
-	if wave == "ST" and Stage.warned(progress):
+	if wave == "01" and progress.water == Stage.Water.FLOODED:
+		return Battle.Opening.NORMAL
+	if drum_raid:
+		return Battle.Opening.ALLIES
+	if (wave == "ST" and Stage.warned(progress)) or (wave == "02" and progress.has("alarm")):
 		return Battle.Opening.ALLIES
 	return Battle.Opening.ENEMIES if cast.waves[wave].ambush else Battle.Opening.NORMAL
 
 
-func _victory() -> bool:
-	return field.fight.ended == "win" and field.fight.live(1).is_empty()
-
-
-func settle():
+func battle_result():
 	var fight = field.fight
 	if fight.done:
 		return
-	# 沿用剧情战收兵和临时阵形清理，不进入主线经验、金钱、掉落结算。
-	fight.finish(true)
 	if fight.ended == "escape":
-		ui.siege.retreat(false)
+		field.show_result()
 		return
-	var victory := _victory()
-	if victory and wave != "07A":
-		# 只记录东征战绩和整备快照。没有经验、掉落和主线图鉴写入。
-		for unit in fight.sides[1]:
-			if unit.wu_id not in progress.seen:
-				progress.seen.append(unit.wu_id)
-		if wave == "07B":
-			progress.rain = true
-			fight.result = "柴桑甘霖"
-		else:
-			# 斥候先取夹石，车队安全通过，不把未交手的守将计入图鉴。
-			var passed: int = Stage.JIASHI if wave == "ST" and Stage.warned(progress) else progress.stage
-			progress.won = maxi(progress.won, passed)
-			progress.victory = true
-			if road.active:
-				# 结算页也能退出。落盘时胜利与城内入口必须同时生效。
-				progress.road = ""
-				if wave not in ["ST", "JS"]:
-					progress.cell = []
-			fight.result = chapter.victory
-		archive.save()
-	elif victory:
-		fight.result = "四影散尽，灯火忽灭。"
+	var win: bool = fight.ended == "win" and fight.live(1).is_empty()
+	var rows: Array = []
+	if win:
+		progress[wave] = true
+		for u in fight.sides[1]:
+			if u.has("wu_id") and u.wu_id not in progress.seen:
+				progress.seen.append(u.wu_id)
+		rows = script(wave).win
+		if wave == "05":
+			rows = rows.duplicate()
+			if Stage.convoy(progress):
+				rows.append(["军士", "粮车已进西市。陆逊带兵卸粮去了，守殿的少了一军！"])
+			else:
+				var news := "粮车被截在东村西口了！" if progress.has("ST") else "城东村的粮车还没到。"
+				rows.append(["军士", news + "先去护粮，或直接入殿？"])
+		if drum_raid:
+			rows = [["黄盖", "一声鼓都没敲响……撤！"], ["军士", "前头便是柴桑渡。"]]
+		if wave == "03" and not voyage.blockade():
+			rows = rows.slice(0, 1)
+		if wave == "CC" and progress.has("02"):
+			rows = [["驿卒", "驿马都追回来了，明早就能送信。"]]
+		if wave == "WL" and progress.has("05"):
+			rows = [["甘宁", "城门丢了，粮船也保不住了。撤！"], ["军士", "粮船都回长沙了。"]]
+		if wave == "02":
+			if progress.has("05"):
+				rows = [["吕蒙", "你已救走船家，搜捕的军令也就作废了。"], ["老妪", "家里的船头刻着个寿字。我愿上殿作证！"]]
+			elif progress.has("04"):
+				rows = [["吕蒙", "父子俩已押往柴桑，周泰守着。"], ["老妪", "过了江，救救我家那两口人吧！"]]
+		if wave == "02" and progress.has("alarm"):
+			rows = [["烽卒", "旗一升，白衣人就被堵在街上了。"]] + rows
+		if wave == "01":
+			rows = rows.duplicate(true)
+			if progress.has("02") or progress.has("05"):
+				rows[-1][1] = "船家的事你已知晓。木牌交给你了。"
+			if progress.water == Stage.Water.FLOODED:
+				rows.push_front(["樵夫", "水把火挡住了，房子都还在！"])
 	else:
-		fight.result = "全军败退"
-	host.bgm.settle_battle(victory)
-	# 战后交代与原有战果共用战场，确认战果后才将控制权交还地图。
-	var rows := []
-	if not victory:
-		var pair: String = encounter_text.loss
-		rows = [[pair.get_slice("｜", 0), pair.get_slice("｜", 1)]]
-	elif wave == "05" and Stage.passed_east(progress):
-		rows = chapter.return_win
-	elif wave == "07B":
-		rows = chapter.second.win
-	else:
-		rows = encounter_text.win
-	field.show_battle_lines("victory" if victory else "loss", _dialogue_pages(rows), field.open_result)
+		var line: String = script(wave).get("loss", chapter(wave).loss)
+		if wave == "01" and progress.water == Stage.Water.FLOODED:
+			line = "军士｜南街的柴还是湿的。休整好了再去城东。"
+		if wave == "06" and Stage.convoy(progress) and progress.has("banquet"):
+			line = "军士｜孙权身边只剩两员大将。整顿兵马，再来！"
+		rows = [[line.get_slice("｜", 0), line.get_slice("｜", 1)]]
+	field.show_battle_lines("victory" if win else "loss", _dialogue_pages(rows), field.show_result)
 
 
 func after_battle():
-	var won := _victory()
-	if won and wave == "07A":
-		# 两阵之间不重建 Army。允许走访，不能休整、编队、补给或从中间一阵读档。
-		between = true
-		field.update_walk()
-		town.begin_rain()
+	var key := wave
+	wave = ""
+	drum_raid = false
+	if field.fight.ended != "win":
+		if field.fight.ended == "lose":
+			ui.campaign.return_after_defeat(Cast.GROUP)
+		else:
+			town.populate(ui.campaign.code)
+			host.blocked_direction = host.facing[0]
+			host.refresh()
 		return
-	# 重建居民之前只记下同一张地图上的伏兵。攻城、水战、败北和我方撤退不带人回城。
-	var defeated := town.ambushers(wave) if won else []
-	restore(true)
-	if archive.disk_error or not won:
+	if key in ["CC", "WL", "01"]:
+		host.people.reset(host, host.maps[host.index])
+		host.refresh()
+		quests.reward_notice(key)
 		return
-	if not defeated.is_empty():
-		town.withdraw(defeated)
-	elif wave == "04":
-		voyage.sail_south()
-	elif wave == "06":
-		town.begin_confession()
-		speak(chapter.aftermath, close_story)
-	elif wave == "07B":
-		speak(chapter.aftermath)
+	if key == "04":
+		voyage.clear_fleet()
+		host.refresh()
+		return
+	if key == "06":
+		speak(chapter(key).aftermath, town.peace)
+		return
+	if key in ["02", "ST"]:
+		var leaving := town.ambushers(key)
+		town.populate(ui.campaign.code)
+		town.withdraw(leaving)
+	else:
+		town.populate(ui.campaign.code)
+	host.refresh()
+	if key == "07A":
+		speak(chapter(key).interlude)
+	elif key == "07B":
+		speak(chapter(key).aftermath)
+
+
+func add_to_book(entries: Array):
+	# 只从普通进度中汇总，避免借用动作的江东武将写成袁术、张勋等人。
+	var seen: Array = progress.seen.duplicate() if active else []
+	for record in field.slots:
+		if record.has("state"):
+			for id in record.state.flags.get("wu", {}).get("seen", []):
+				if id not in seen:
+					seen.append(id)
+	if seen.is_empty():
+		return
+	cast.prepare()
+	for key in cast.book:
+		entries.append(cast.collected(key, field.army) if key in seen else {})

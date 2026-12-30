@@ -4,17 +4,12 @@ const Progress = preload("res://game/story/story_progress.gd")
 const Two = preload("res://game/story/chapter_two.gd")
 const Three = preload("res://game/story/chapter_three.gd")
 const Well = preload("res://game/world/xinye_well.gd")
-const YILING_PIER := Vector2i(198, 257)
-const YILING_PAGE := 1 << 30
 const CELL_STRIDE := 5  # x、y、图块、地形、标记
 var pages: Dictionary = preload("res://data/story/story_pages.json").data.duplicate(true)
 
 
 func mask(campaign, key: String) -> int:
-	var bits := mask_for_state(campaign.field.s, key) if campaign.field else 0
-	if key == "00" and campaign.ui and campaign.ui.wu.active:
-		bits |= YILING_PAGE
-	return bits
+	return mask_for_state(campaign.field.s, key) if campaign.field else 0
 
 
 func mask_for_state(state: Dictionary, key: String) -> int:
@@ -77,9 +72,6 @@ func changes(key: String, bits: int) -> Array:
 	# 长坂桥拆除后沿用桥上游一行的东西岸水面，包括不可通行属性。
 	if key == "00" and bits & (1 << 28):
 		patches.append([240, 140, 72, 10, 0, 241, 140, 80, 10, 0])
-	# 伐吴军船靠西岸，沿用二代第 9 号渡口在西岸的横栈桥和通行属性。
-	if key == "00" and bits & YILING_PAGE:
-		patches.append([YILING_PIER.x, YILING_PIER.y, 0x40, 0, 0])
 	if key == "3B" and bits & Well.PAGE:
 		patches.append([Well.CELL.x, Well.CELL.y, Well.TILE, 12, 0])
 	for part in pages.get(key, []):

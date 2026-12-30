@@ -1,109 +1,119 @@
 extends "res://game/wu/wu_stages.gd".Part
-## 城镇保留原地图与通行格。仅本卷有戏份的居民入场，不执行主线房门、宝箱或战后脚本。
+## 分屏按城名和实际入口区分。共用的民居只在相应的门内换人，柜台沿用原城。
 const Stage = preload("res://game/wu/wu_stages.gd")
 const Exit = preload("res://game/world/story_exit.gd")
-# 只让玩家在南郡、东村当面识破的伏兵撤走。夷陵追入火阵，战后直接还给玩家操作。
+const Water = Stage.Water
+const Items = preload("res://game/battle/combat_items.gd")
+const LU_XUN := 266
+const POND := Vector2i(30, 29)
 const AMBUSH_EXITS := {
 	"02": [[271, Vector2i(16, 0), "U"], [269, Vector2i(17, 0), "U"], [272, Vector2i(17, 0), "U"]],
 	"ST": [[157, Vector2i(47, 7), "R"], [272, Vector2i(47, 7), "R"], [271, Vector2i(47, 7), "R"]],
 }
-const BRIDGE := Vector2i(22, 8)
-const POND := Vector2i(30, 29)
-const AFTER := {
-	262: "吴兵把我们都赶出了南街。幸亏你们冲破火阵，没让火烧到民房。",
-	265: "出南门往东，沿山绕到南郡。见到白衣人，先看看他的手。",
-	263: "哪有不败的将军？能把弟兄们带回来，我就服他。",
-	268: "出南门，折往西北，去樊城渡。过了江，向北便是江夏。",
-	273: "白衣客临走还把灯油添满了。他若不想叫人发现，何必点这盏灯？",
-	270: "江夏有人瞧见那艘寿字船了。劳烦将军告诉孩儿，娘等着他回来。",
-	214: "出南门往西南走。到江夏渡上船，我送诸位去赤壁。",
-	215: "寿字船吃水深，追得上。出南门往西南找渡口。",
-	216: "席上多摆的那一双筷子，是鲁大夫留给孙伯符的。",
-	217: "公瑾念旧。若是见了寿字船，千万叫他看看船板上的字。",
-	210: "周将军进殿去了，还嘱咐我莫忘了给受伤的人送药。",
-	211: "老船家说，等把当年的事讲完，就带儿子回南郡去。",
-	213: "鲁大夫在北桥西头。过桥入殿，便能见到孙权。",
-	232: "伯符，我替你守了这么多年的江东，竟也替凶手守了这么多年。",
-	233: "回洛阳的船就泊在柴桑渡。出殿过桥，穿过南门，往西北走便是。",
-	234: "当年替人顶罪的几家，我已遣人一一去寻。",
-	235: "兵符已经交了。将军，出殿过桥，去城里看看吧。"
-}
-const WET := {
-	209: "雨下得好急！方才那位老先生往池东去了。",
-	210: "我刚给娘送了水。先生就在池塘东岸，等你去看水里的影子。",
-	212: "灯早灭了，影子却还在。瞧，池东又站着一个！",
-	213: "自从孙将军那一日，我再没见过这么大的雨。"
+const STREETS := {"41": "01", "42": "02", "38": "03", "37": "05", "3A": "06"}
+const HOMES := {
+	"41/3/18": [262, "老水工", "canal"],
+	"41/23/24": [265, "守渠人", "sluice"],
+	"42/27/22": [273, "船匠", "boats"],
+	"42/5/7": [270, "渔妇", "watch"]
 }
 var visited := {}
 var rain
 var wet_time := 0.
 
 
-func needs_east() -> bool:
-	return progress.stage == Stage.CHAISANG and progress.victory and not Stage.passed_east(progress)
+# 当前地图中原有的 FC 人物格。由原表计算，避免另造站位。
+func original_cell(slot: int) -> Vector2i:
+	return Vector2i(host.people.home_point(host.people.cast[slot]) / 16.)
 
 
-func hint() -> String:
-	if wu.between:
-		return "雨中寻人　·　循池岸向东"
-	if progress.stage == Stage.MARKET:
-		return "出南门去柴桑渡回洛阳" if progress.rain else "南门乘船回朝　·　西市" + ("赴约" if progress.clues == 3 else "访雨")
-	if needs_east():
-		return "出南门往柴桑东村"
-	match progress.stage:
-		Stage.YILING:
-			return "出南门往南郡" if progress.victory else "去城东江岸救人"
-		Stage.NANJUN:
-			return "出南门往樊城渡" if progress.victory else "衙前询问白衣客"
-		Stage.JIANGXIA:
-			return "出南门去江夏渡"
-		Stage.CHAISANG:
-			return "过北桥入殿"
-		Stage.PALACE:
-			return "出殿往南门　·　柴桑渡回朝" if progress.victory else "进殿向孙权问责"
+func room_key() -> String:
+	if host.history.is_empty():
+		return ""
+	var entrance: Array = host.history.back()
+	var cell := Vector2i(entrance[1] / 16.)
+	return "%s/%d/%d" % [host.maps[entrance[0]].code, cell.x, cell.y]
+
+
+func hint(code: String) -> String:
+	if code == "41" and not progress.has("01") and not progress.has("06"):
+		if can_pray():
+			return "城东见陆逊，孔明可求雨"
+		if progress.water == Water.FLOODED:
+			return "城东湖边会陆逊"
+		return "东南民居开渠" if progress.water == Water.BOATS else "南郡借船或城东迎敌"
+	if code == "42" and not progress.has("02") and not progress.has("06"):
+		if progress.water == Water.CHANNEL:
+			return "东南民居借船"
+		return "向烽卒报信" if progress.has("watch") and not progress.has("alarm") else "查白衣客"
+	if code == "26" and not Stage.convoy(progress) and not progress.has("06"):
+		return wu.shiting.hint()
+	if code == "37":
+		if not progress.has("06"):
+			return "北桥入殿或东村护粮"
+		if wu.between:
+			return "池东寻于吉"
+		if not progress.has("07B"):
+			return "西市找补网人" if progress.clues else "问送水人或掌灯人"
 	return ""
 
 
-func present(p: Dictionary) -> bool:
-	if p.get("after", false):
-		return progress.victory and not needs_east()
-	# 战败撤走的陆逊、白衣客也不能在读档或折返时占住原格。
-	return not (progress.victory and p.actor in [266, 269, 209, 231])
+func populate(code: String):
+	cast.prepare()
+	visited.clear()
+	if code in ["00", "01"]:
+		remove(LU_XUN)
+		if (
+			not progress.has("01")
+			and not progress.has("06")
+			and not ui.field.s.flags.get("overseas", false)
+		):
+			person(LU_XUN, Stage.YILING_BANK, "陆逊").face = Vector2.LEFT
+		return
+	var key := room_key()
+	if key in HOMES:
+		var task: Array = HOMES[key]
+		if host.people.active.is_empty():
+			person(task[0], Vector2i(6, 4) if code == "14" else Vector2i(8, 5), task[1])
+		return
+	if code == "26":
+		wu.shiting.populate()
+		return
+	if code in STREETS:
+		var event: String = STREETS[code]
+		if code == "37" and progress.has("06"):
+			event = "07A"
+		# 同一张王殿在赤壁时另有出场名单，不让早期的周瑜、孙权重叠。
+		if code in ["3A", "37"]:
+			host.people.clear_residents()
+		for slot in {"41": [261], "42": [271, 272, 274], "38": [221, 222]}.get(code, []):
+			remove(slot)
+		for p in wu.chapter(event).points:
+			remove(p.actor)
+			if p.actor == LU_XUN or (p.actor == 269 and (progress.has("02") or progress.has("06"))):
+				continue
+			if p.actor == 231 and progress.has("06"):
+				continue
+			if p.actor == 209 and code == "37" and not progress.has("06"):
+				continue
+			if code == "37" and p.actor == 211 and progress.has("06"):
+				person(211, POND if wu.between else original_cell(211), "于吉" if progress.clues else "补网人")
+			else:
+				person(p.actor, Vector2i(p.xy[0], p.xy[1]), p.who)
+		if code == "37" and wu.between:
+			start_rain()
+	elif code == "50":
+		person(353, original_cell(353), "江夏主簿")
 
 
-func can_resume(cell: Vector2i) -> bool:
-	var flag: int = host.tile_flag(cell)
-	if flag < 0:
-		return false
-	if progress.stage == Stage.CHIBI:
-		return flag == 10 and cell == Vector2i(wu.chapter.entry[0], wu.chapter.entry[1])
-	if flag >= 8 or (progress.stage == Stage.PALACE and cell == Vector2i(7, 5)):
-		return false
-	var origin: Array = host.maps[host.index].origin
-	if host.doors.has(cell + Vector2i(origin[0], origin[1])):
-		return false
-	for p in wu.chapter.points:
-		if present(p) and cell == Vector2i(p.xy[0], p.xy[1]):
-			return false
-	return true
-
-
-func populate():
-	host.people.clear_residents()
-	for p in wu.chapter.points:
-		var who: String = p.who
-		var cell := Vector2i(p.xy[0], p.xy[1])
-		if not present(p):
-			continue
-		if progress.stage == Stage.MARKET and p.actor == 211:
-			if progress.clues != 3:
-				who = "补网人"
-			elif wu.between:
-				cell = POND
-		person(p.actor, cell, who)
+func remove(slot: int):
+	var old = host.people.by_slot(slot)
+	if old:
+		host.people.remove_actor(old)
 
 
 func person(slot: int, cell: Vector2i, who: String, costume := ""):
+	remove(slot)
 	var outfit := {}
 	if who == "白衣客":
 		outfit = cast.merchant(host.people)
@@ -116,6 +126,20 @@ func person(slot: int, cell: Vector2i, who: String, costume := ""):
 		{"name": who, "wander": false, "counter": false, "resting": false},
 		outfit
 	)
+
+
+func deploy_lu():
+	host.people.clear_residents()
+	person(LU_XUN, Vector2i(9, 25), "陆逊")
+	person(267, Vector2i(7, 26), "韩当").face = Vector2.RIGHT
+	person(268, Vector2i(11, 26), "周泰").face = Vector2.LEFT
+
+
+func can_resume(cell: Vector2i) -> bool:
+	if not host.tile_flag(cell) in range(8):
+		return false
+	var o: Array = host.maps[host.index].origin
+	return not host.doors.has(cell + Vector2i(o[0], o[1]))
 
 
 func ambushers(wave: String) -> Array:
@@ -164,18 +188,12 @@ func withdraw(group: Array):
 		wait += 4
 	walk.active = not walk.paths.is_empty()
 	if walk.active:
+		wu.walking = true
 		ui.change(ui.Mode.APPROACH)
 	host.refresh()
 
 
-func begin_confession():
-	# 胜利节点已写入，孙权只在临终对白期间留在殿上。
-	var cell := Vector2i(wu.chapter.gate[0], wu.chapter.gate[1])
-	person(231, cell, "孙权").face = -host.facing[0]
-
-
 func end_confession():
-	# 直接跳过整段对白也要撤下孙权。
 	var actor = host.people.by_slot(231)
 	if actor:
 		host.people.remove_actor(actor)
@@ -183,15 +201,15 @@ func end_confession():
 
 
 func reveal_ambush():
-	var origin := Vector2i(wu.chapter.gate[0], wu.chapter.gate[1])
+	var origin := Vector2i(wu.chapter(wu.wave).gate[0], wu.chapter(wu.wave).gate[1])
 	var lead = host.people.at_cell(wu.center(origin))
-	var shiting: bool = progress.stage == Stage.SHITING
+	var shiting: bool = wu.wave == "ST"
 	if lead and not shiting:
 		var d: Vector2 = lead.face
 		host.people.remove_actor(lead)
 		person(269, origin, "吕蒙").face = d
 	# 南郡、石亭复用两个临时站位。分行显示伏兵台词时，不能把同一队叫出来两次。
-	var officers := ["陆逊", "甘宁"] if shiting else ["韩当", "丁奉"]
+	var officers := ["陆逊", "韩当"] if shiting else ["韩当", "程普" if progress.has("CC") else "丁奉"]
 	for side in [-1, 1]:
 		var slot := 271 if side < 0 else 272
 		if host.people.by_slot(slot):
@@ -212,131 +230,304 @@ func _place_flank(origin: Vector2i, side: int, slot: int, who: String):
 			return
 
 
-func step(point: Vector2, cell: Vector2i, d: Vector2, flag: int, link: Array):
-	if host.people.occupied(point):
-		return
-	if progress.stage in [Stage.CHAISANG, Stage.MARKET] and cell == BRIDGE:
-		if not host.first_contact(d):
-			return
-		if wu.between or needs_east():
-			host.sfx.play(host.sfx.WALL)
-		elif progress.stage == Stage.MARKET:
-			wu.enter(Stage.PALACE, true)
-		elif progress.victory:
-			wu.enter(Stage.PALACE)
-		return
-	if flag == 9 or flag < 0:
-		if not host.first_contact(d):
-			return
-		if progress.stage == Stage.PALACE and cell.y >= host.grid.get_height():
-			if progress.victory:
-				return_market()
-			else:
-				wu.enter(Stage.CHAISANG, true, [22, 9, 0, 1])
-		elif needs_east() and cell.y >= host.grid.get_height() - 1:
-			wu.road.open("dongcun")
-		elif progress.stage == Stage.MARKET and cell.y >= host.grid.get_height() - 1 and not wu.between:
-			wu.road.open("homeward")
-		elif progress.victory and progress.stage in [1, 2, 3] and cell.y >= host.grid.get_height() - 1:
-			wu.road.open(["nanjun", "fan", "chibi"][progress.stage - 1])
-		else:
-			wu.menu.camp()
-		return
-	var throne: bool = progress.stage == Stage.PALACE and cell == Vector2i(7, 5)
-	host.try_step(point, d, not throne and wu.can_walk(flag, link))
-
-
-func talk(id: int):
-	var p: Dictionary
-	for point in wu.chapter.points:
-		if point.actor == id:
-			p = point
-			break
-	if p.is_empty():
-		host.people.finish()
-		return
-	var again: bool = visited.has(id)
-	visited[id] = true
-	if progress.stage == Stage.MARKET:
-		market(p, again)
-		return
-	if progress.victory:
-		if needs_east():
-			wu.speak([[p.who, p.east]])
-			return
-		if p.get("after", false):
-			wu.speak([[p.who, p.again if again else p.line]])
-		else:
-			wu.speak([[p.who, AFTER.get(id, p.again)]])
-		return
-	var boss: bool = p.xy == wu.chapter.gate
-	var rows := []
-	if not again and id == wu.chapter.get("intro_actor", -1):
-		rows.append_array(wu.chapter.intro)
-	rows.append([p.who, p.again if again else p.line])
-	wu.speak(rows, wu.challenge if boss else Callable())
-
-
-func return_market():
-	wu.enter(Stage.MARKET, false, [22, 9, 0, 1])
-
-
-func market(p: Dictionary, again: bool):
-	var id: int = p.actor
-	if wu.between:
-		if id == 211:
-			wu.quote(
-				"于吉｜将军且看池里。这碗水，可还端得稳？",
-				func(): wu.ask("迎战雨中五影？", wu.accept_battle, func(): wu.quote("于吉｜老道在此相候。"))
+func talk(id: int) -> bool:
+	var code: String = ui.campaign.code
+	var key := room_key()
+	if code == "9A" and id == 479:
+		wu.quote("军士｜洛阳西北，过荥阳关就是孟津渡。")
+		return true
+	if key in HOMES and id == HOMES[key][0]:
+		resident(HOMES[key][2])
+		return true
+	if code == "50" and id == 353:
+		wu.quote("江夏主簿｜值宿簿已封存。再有人来问，请他去洛阳。" if progress.has("06") else "江夏主簿｜西门换防那夜，三名弓手都挂着孙家的腰牌。")
+		return true
+	if code == "37" and id == 213:
+		wu.quote("守桥人｜过北桥便是行宫。")
+		return true
+	if code == "37" and progress.has("06"):
+		market(id)
+		return true
+	if code == "3A":
+		palace(id)
+		return true
+	if code == "42":
+		if id == 269:
+			wu.speak(
+				[["白衣客", "米袋封了口。客官，万万拆不得。"]],
+				func(): wu.ask("挑开米袋？", func(): wu.engage("02"), func(): wu.quote(wu.chapter("02").no))
 			)
-		else:
-			wu.speak([[p.who, WET[id]]])
-		return
-	if id == 211:
-		if progress.clues != 3:
-			var clue := "东市有个人，提着半碗水到处找人。" if not (progress.clues & 1) else "北街掌灯的一个劲儿数影子，你去问问。"
-			wu.speak([["补网人", clue]])
-		elif progress.rain:
-			wu.speak([["于吉", "将军还要再数一回影子么？这两阵之间，仍旧不得休整。"]], wu.challenge)
-		else:
-			wu.speak(wu.chapter.intro, wu.challenge)
-		return
-	if id == 213 and again:
-		wu.quote("老军｜昔日沿江各处战场，我还认得路。将军想去看看么？", func(): wu.ask("随老军重访旧战场？", wu.menu.revisit))
-		return
-	if id == 210 and progress.rain:
-		wu.quote("送水人｜先生走了。碗里还有水哩。")
-		return
-	var bit: int = {210: 1, 212: 2}.get(id, 0)
-	var learned: bool = (progress.clues & bit) != 0
-	wu.speak(
-		[[p.who, p.again if again or learned else p.line]],
-		func():
-			if bit and not learned:
-				progress.clues |= bit
-				if progress.clues == 3:
-					populate()
-					host.refresh()
-				wu.save_checkpoint()
+			return true
+		if id == 270:
+			family()
+			return true
+		if id == 273 and not progress.has("02") and not progress.has("06"):
+			if progress.has("watch"):
+				progress.alarm = true
+				wu.quote("烽卒｜我认得这只袖口。白衣人一拔刀，我就起烽火。咱们先出手！")
+			else:
+				wu.quote("烽卒｜卖米的都穿着白衣。西北角那户渔家认得他们。")
+			return true
+	if code == "41" and id in [262, 263, 265]:
+		wu.quote(_yiling(id))
+		return true
+	if code == "37" and id in [210, 211, 212]:
+		var count := Stage.convoy(progress)
+		match id:
+			210:
+				wu.quote("伙计｜粮车到了。陆都督正挽着袖子卸米呢！" if count else "伙计｜锅烧热了，就差夹石那批米。城东村的车夫等着人去接应。")
+			211:
+				wu.quote("补网人｜人有了米，还要有水。你听，井底连回声也没有。")
+			212:
+				wu.quote(
+					(
+						"鲁肃｜证人都在，我陪你上殿。"
+						if count and Stage.evidence(progress)
+						else "鲁肃｜夷陵有木牌，南郡有船家，江夏和冀州能验印。还得护住粮车。"
+					)
+				)
+		return true
+	if code == "38" and id in [214, 215, 216, 217]:
+		match id:
+			214:
+				if wu.voyage.blockade():
+					wu.quote("船夫｜见了火船往东划，芦苇渡能上岸。")
+				else:
+					wu.quote("船夫｜柴桑渡开了。明早的头班船，满载江夏的鱼。")
+			215:
+				wu.quote("渔翁｜我用竹竿探过，芦苇边上有条水道，够走一条船。")
+			216:
+				wu.quote("侍者｜鲁大夫散席前，特意叮嘱我留下那把酒壶。")
+			217:
+				if progress.has("06"):
+					wu.quote("鲁肃｜西门那夜的事，终于有个交代了。")
+				elif progress.has("banquet"):
+					wu.quote("鲁肃｜酒已喝过。柴桑殿上，我绝不向你拔刀。")
+				else:
+					wu.quote("鲁肃｜我留下这本簿子，就为等个敢去问孙权的人。")
+		return true
+	if code == "42" and id in [268, 273]:
+		wu.quote("门卒｜北门外通樊城，南门往西去夷陵。" if id == 268 else "烽卒｜如今点这盏灯，只为让夜船看见岸。")
+		return true
+	return false
+
+
+func _yiling(id: int) -> String:
+	var soaked: bool = progress.water == Water.FLOODED
+	var fought: bool = progress.has("01")
+	if id == 265:
+		return "渡卒｜去夷陵北面的渡口，朝水按确定就能上船。"
+	if id == 263:
+		if fought:
+			return "伤兵｜火箭落进湿柴里，只冒了两缕烟。" if soaked else "伤兵｜活着出来的弟兄，胡子都烧焦了。"
+		return "伤兵｜我的伤快好了。明日就能下地。" if progress.has("06") else "伤兵｜我是在南街摔的。石板上全是油。"
+	if fought:
+		return "樵夫｜好在放了水，整条街都保住了。" if soaked else "樵夫｜房梁烧了，再上山砍几根就是。人回来就好。"
+	if progress.has("06"):
+		return "樵夫｜吴兵撤走了。留下的柴，够全街过冬。"
+	if soaked:
+		return "樵夫｜连最底下那层柴都湿透了。陆逊还在城东湖边。"
+	return "樵夫｜陆逊在城东湖边。南街满是油柴，东南民居能开渠。"
+
+
+func resident(job: String):
+	match job:
+		"canal":
+			if progress.has("01") or progress.has("06"):
+				wu.quote("老水工｜明年开春，我还想把这条沟往田边再挖三尺。")
+				return
+			if progress.water == Water.FLOODED:
+				wu.quote("老水工｜水漫过南街了。这回不怕火箭。")
+				return
+			if progress.water == Water.BOATS:
+				wu.quote("老水工｜水船到了，去东南那户人家开闸。")
+				return
+			if progress.water == Water.CHANNEL:
+				wu.quote("老水工｜东南民居能开闸。孔明有六甲天书，去城东见陆逊时就能求雨。")
+				return
+			progress.water = Water.CHANNEL
+			wu.speak([["老水工", "南街柴垛下有暗渠。灌满水，就不怕火。"], ["老水工", "守渠人住东南。孔明有六甲天书，到城东就能求雨。也可去南郡东南借水船。"]])
+		"boats":
+			if progress.has("01") or progress.has("06"):
+				wu.quote("船匠｜这批水船原是运粮的。旱了三个月，如今水比米贵。")
+			elif progress.water == Water.FLOODED:
+				wu.quote("船匠｜听说夷陵的渠里已经有水了。")
+			elif progress.water in [Water.NONE, Water.CHANNEL]:
+				progress.water = Water.BOATS
+				wu.quote("船匠｜我叫儿子们把水船撑到夷陵。你去东南民居，叫守渠人开闸！")
+			else:
+				wu.quote("船匠｜水船早就开往夷陵了。")
+		"sluice":
+			sluice()
+		"watch":
+			if progress.has("02") or progress.has("06"):
+				wu.quote("渔妇｜烽台亮了。夜里回来的船，看得见岸了。")
+			elif progress.has("alarm"):
+				wu.quote("渔妇｜烽卒已守在灯旁。去衙前查那袋米吧。")
+			else:
+				progress.watch = true
+				wu.quote("渔妇｜白衣客袖口缝着黑线。快告诉城里的烽卒！")
+
+
+# 葫芦谷可以不读天书就取胜。只查现有天书和孔明，沿用队伍的剧情道具查找规则。
+func can_pray() -> bool:
+	return (
+		progress.water != Water.FLOODED
+		and 8 in ui.field.s.order
+		and ui.field.army.standing(8)
+		and ui.campaign.roster.carries(Items.RAIN_BOOK)
 	)
 
 
-func begin_rain():
-	populate()
-	host.form_up(host.facing[0])
+func sluice():
+	if progress.has("01") or progress.has("06") or progress.water == Water.FLOODED:
+		wu.quote("守渠人｜渠水漫进了柴垛。连我脚上的鞋都湿透了。" if progress.water == Water.FLOODED else "守渠人｜今年先把渠清一清。来年稻田也用得上。")
+	elif progress.water == Water.BOATS:
+		wu.ask("开闸引水，浸透南街油柴？", flood.bind(false))
+	elif can_pray():
+		wu.ask("请孔明用六甲天书求雨？", flood.bind(true))
+	else:
+		progress.water = Water.CHANNEL
+		wu.quote("守渠人｜孔明可用六甲天书求雨。没有天书，南郡东南的船匠也能借水船。")
+
+
+func flood(book: bool, after_rain := Callable()):
+	progress.water = Water.FLOODED
+	host.sfx.play(0x34 if book else host.sfx.TRAVEL)
+	if after_rain.is_valid():
+		wu.speak([["军士", "雨下来了！南街的柴垛全湿透了！"]], after_rain)
+		return
+	wu.speak(
+		[
+			["诸葛亮", "六甲天书在此。开闸，接雨！"] if book else ["船匠", "船已排成一线。拔掉木塞，开闸！"],
+			["守渠人", "水从柴垛底下漫出来了！这回去城东迎陆逊，放不着火了。"]
+		]
+	)
+
+
+func family():
+	if progress.has("06"):
+		if not progress.has("family"):
+			progress.family = true
+			wu.speak([["老妪", "昨夜听见门闩响，我还骂呢，谁大半夜的来敲门。"], ["老妪", "一开门，是他爷儿俩。船家说，往后头一网鱼，给将军留着。"]])
+		else:
+			wu.quote("老妪｜又要出船了。这次他爹掌舵，儿子撒网。")
+	elif progress.has("05"):
+		wu.quote("老妪｜儿子托人报了平安。等他回来，我给他炖鱼。")
+	elif progress.has("02"):
+		wu.quote("老妪｜见到火船，向东划到芦苇渡再上岸。" if wu.voyage.blockade() else "老妪｜江面平静了。我儿子还在柴桑吗？")
+	else:
+		wu.quote("老妪｜寿字船是我家的。衙前那卖米的人，昨夜来翻过我儿的箱子。")
+
+
+func palace(id: int):
+	var peace_now: bool = progress.has("06")
+	match id:
+		231:
+			if Stage.convoy(progress) and Stage.evidence(progress):
+				wu.speak(
+					[["孙权", "船上几句口供，也能定孤的罪？"], ["鲁肃", "木牌与凭据俱在。运粮的人也到了。"]],
+					func(): wu.ask("请江东父老上殿对证？", trial, func(): wu.challenge("06"))
+				)
+			else:
+				wu.speak([["孙权", "孤的印在这里。想拿就拔剑！"]], func(): wu.challenge("06"))
+		232:
+			if progress.has("trial"):
+				wu.quote("周瑜｜我会亲自去洛阳，听仲谋把话说完。")
+			elif peace_now:
+				wu.quote("周瑜｜我把那柄剑，送回伯符墓前了。")
+			else:
+				wu.quote("周瑜｜我只想听仲谋亲口说，那天出了什么事。")
+		233:
+			if peace_now:
+				wu.quote("鲁肃｜案卷已送往洛阳。西门那一页，谁也改不了。")
+			elif not progress.has("01"):
+				wu.quote("鲁肃｜要让群臣信服，先取回陆逊手里的木牌。他在夷陵城东。")
+			elif not progress.has("02"):
+				wu.quote("鲁肃｜去南郡找那位老妪。她家的船，吴兵找了十几年。")
+			elif not Stage.evidence(progress):
+				wu.quote("鲁肃｜印信还需查验。江夏的簿子、冀州的旧牒，都能作证。")
+			elif not Stage.convoy(progress):
+				wu.quote("鲁肃｜粮车还在城东村。护住车队，百姓才肯来作证。")
+			else:
+				wu.quote("鲁肃｜人证物证都齐了。请吴侯当面对质吧。")
+		234:
+			if peace_now:
+				wu.quote("吕蒙｜封米袋的短刀，我已交给了南郡的烽卒。")
+			else:
+				wu.quote("吕蒙｜当兵的奉令行事。可那孩子问我，他犯了什么罪？")
+		235:
+			if Stage.convoy(progress):
+				wu.quote("陆逊｜我守西市去。粮车不能再出事了。")
+			elif peace_now:
+				wu.quote("陆逊｜此后再走夷陵，只运粮，不运油柴。")
+			else:
+				wu.quote("陆逊｜西市场上的百姓，比我还怕这场仗。")
+
+
+func trial():
+	progress.trial = true
+	progress["06"] = true
+	wu.speak(wu.chapter("06").settlement, peace)
+
+
+func peace():
+	populate("3A")
 	host.refresh()
+	wu.speak(cast.after_wu)
+
+
+func market(id: int):
+	if id == 211:
+		if progress.has("07B"):
+			wu.quote("于吉｜雨来得正好。听听那边，米在锅里响了。")
+		elif wu.between:
+			wu.ask("迎战雨中五影？", func(): wu.engage("07B"))
+		elif progress.clues:
+			wu.speak(wu.chapter("07A").intro, func(): wu.challenge("07A"))
+		else:
+			wu.quote("补网人｜送水人和掌灯人都见过异象。问一个便知。")
+		return
+	var bit: int = {210: 1, 212: 2}.get(id, 0)
+	if bit and not progress.has("07B") and (progress.clues & bit) == 0:
+		progress.clues |= bit
+		var row: Array = wu.chapter("07A").points.filter(func(p): return p.actor == id)
+		wu.speak(
+			[[row[0].who, row[0].line]],
+			func():
+				populate("37")
+				host.refresh()
+		)
+		return
+	match id:
+		209:
+			wu.quote("门吏｜西市往北就是行宫。")
+		210:
+			if progress.has("07B"):
+				wu.quote("送水人｜满满一缸！我可有力气挑水了。")
+			elif wu.between:
+				wu.quote("送水人｜老人捧着碗，往池塘东边去了。")
+			else:
+				wu.quote("送水人｜去西市找补网人吧。他也许还记得我。")
+		212:
+			if progress.has("07B"):
+				wu.quote("掌灯人｜灯灭了，雨落了。今晚倒能睡个好觉。")
+			elif wu.between:
+				wu.quote("掌灯人｜水面上有五个影子。快到池东去！")
+			else:
+				wu.quote("掌灯人｜那四个影子，全跟着西市的补网人。")
+
+
+func start_rain():
 	if not rain:
 		rain = preload("res://game/battle/battle_rain.gd").new()
 		ui.screen.add_child(rain)
 		ui.screen.move_child(rain, ui.box.get_index())
 	wet_time = 0.
-	wu.speak(wu.chapter.interlude)
 
 
 func update_rain(dt: float):
-	if not rain:
-		return
-	if not wu.between or ui.mode not in [ui.Mode.FIELD, ui.Mode.TALK]:
+	if not wu.between or ui.campaign.code != "37" or ui.mode not in [ui.Mode.FIELD, ui.Mode.TALK]:
 		rain.hide()
 		return
 	wet_time += dt

@@ -11,7 +11,7 @@ static func read_all(field, press: Callable, check: Callable, confirm := KEY_Z):
 		if field.current.get("id") != "result":
 			check.call(false, "missing reward page after %d rows" % first)
 			return
-		var end := first + (1 if not field.ui.wu.active and not field.fight.result_codes.is_empty() else 3)
+		var end := first + (1 if not field.fight.result_codes.is_empty() else 3)
 		var expected := "　".join(rows.slice(first, end))
 		first = end
 		check.call(field.current.title == expected, "reward rows " + expected)

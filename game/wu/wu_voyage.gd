@@ -1,66 +1,182 @@
 extends "res://game/wu/wu_stages.gd".Part
-## 从渡口登船到下船都沿水格自动航行。赤壁停在黄盖座船前，战后沿原航道入港。
-const Stage = preload("res://game/wu/wu_stages.gd")
+## 平魏后只接受逐格操船。渡口是上下船的位置，不提供目的地跳转。
 const Frames = preload("res://game/world/boat_frames.gd")
 const Ferry = preload("res://game/world/ferry.gd")
-const SHIPS := [Vector2i(304, 180), Vector2i(300, 179), Vector2i(308, 179)]
+const DRUM_SHIP := Vector2i(301, 215)
+const FLEET := [Vector2i(304, 216), DRUM_SHIP, Vector2i(307, 215)]
 const CAPTAINS := [228, 233, 234]
-const JIANGXIA_ROUTE := 10
-const JIANGXIA_PORT := 4
-# 夷陵城东与孟津分属两片水域，沿用原船路的过场换水域，全程不换船。
-const MENGJIN_PORT := 3
-const TO_YILING := [[280, 76, 0], [209, 257, 1]]
-const FROM_FAN := [[223, 206, 0], [223, 210, 0]]
-const RETURN_ROUTE := [[304, 202, 0], [280, 76, 1]]
+# 原航线有两格宽。航行跨图后停在传送格前的水面，读档和反向航行用同一个落点。
+const MAINLAND := Vector2i(425, 147)
+const ISLAND := Vector2i(58, 335)
+const STRAITS := [Vector2i(424, 148), Vector2i(425, 148), Vector2i(58, 336), Vector2i(59, 336)]
+const HARBORS := {
+	"洛阳孟津": Vector2i(280, 90),
+	"徐州": Vector2i(318, 118),
+	"青州": Vector2i(337, 49),
+	"宛城": Vector2i(253, 82),
+	"祁山": Vector2i(169, 25),
+	"五丈原": Vector2i(218, 83),
+	"成都": Vector2i(55, 148),
+	"涪水": Vector2i(123, 161),
+	"巴城": Vector2i(169, 199),
+	"河坝": Vector2i(106, 122),
+	"越隽": Vector2i(87, 161),
+	"街亭": Vector2i(172, 104),
+	"长安": Vector2i(225, 94),
+	"陈仓": Vector2i(217, 105),
+	"夷陵": Ferry.FAN + Vector2i.UP,  # 复用主线襄阳往返的南岸渡口
+	"南郡": Vector2i(247, 225),
+	"樊城": Vector2i(241, 225),
+	"新野": Vector2i(233, 144),
+	"江夏": Vector2i(245, 210),
+	"柴桑": Vector2i(304, 217),
+	"桂阳": Vector2i(297, 295),
+	"长沙": Vector2i(210, 288),
+	"武陵": Vector2i(261, 302),
+	"襄阳": Vector2i(202, 169),
+	"邪马台": Vector2i(58, 331)
+}
+# 柴桑火船封航时，可以自己从东侧芦苇渡靠岸。
+const REED_PORT := Vector2i(309, 214)
 var ferry:
 	get:
 		return ui.campaign.ferry
 var boats := []
-var ferryboat: Sprite2D
-var transport: Sprite2D
 
 
 func reset():
-	for boat in boats:
-		boat.hide()
-	if ferryboat:
-		ferryboat.hide()
-	if transport:
-		transport.hide()
+	clear_fleet()
 	ferry.setup(ui.campaign.data)
 
 
-func depart():
-	if not wu.save_checkpoint():
-		return
-	ui.change(ui.Mode.SAIL)
-	var port: int = wu.road.moored_port()
-	match wu.road.key:
-		"mengjin":
-			wu.road.guard_boat()
-			var pier: Vector2i = wu.road.LEGS.yiling.start
-			ferry.begin_crossing(host, port, wu.center(pier + Vector2i.RIGHT), wu.center(pier), 0, TO_YILING)
-		"fan", "homeward":
-			var back: bool = wu.road.key == "homeward"
-			var dst := MENGJIN_PORT if back else JIANGXIA_PORT
-			ferry.begin_crossing(
-				host,
-				port,
-				ferry.center(ferry.db.berths[dst]),
-				ferry.center(ferry.db.shore[dst]),
-				0,
-				RETURN_ROUTE if back else FROM_FAN
-			)
-		"chibi":
-			ferry.sail(host, JIANGXIA_ROUTE, false, ferry.center(wu.chapter.entry))
+func clear_fleet():
+	for boat in boats:
+		boat.hide()
+
+
+func restore_mooring():
+	var shore: Array = ui.field.s.flags.get("moored", [])
+	if shore.size() == 2 and shore[0] is int and shore[1] is int:
+		var water := Vector2i(shore[0], shore[1])
+		# 旧档可能在普通河岸留船。水上读档仍由 Canal.restore 按脚下水格恢复。
+		for d in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			if at_dock(water + d, water):
+				ferry.canal.moored = wu.center(water)
+				break
+
+
+func blockade() -> bool:
+	return wu.active and not progress.has("04") and not progress.has("05")
+
+
+func patrol() -> bool:
+	return blockade() and not host.island_view
+
+
+# 船在水格，队伍在相邻的可行走岸格。原版渡口沿用原岸线方向。
+func at_dock(shore: Vector2i, water: Vector2i) -> bool:
+	if (
+		(shore - water).length_squared() != 1
+		or host.tile_flag(shore) not in range(8)
+		or host.tile_flag(water) != 10
+	):
+		return false
+	if host.island_view:
+		return water == HARBORS["邪马台"]
+	if water == HARBORS["邪马台"]:
+		return false
+	if water == REED_PORT:
+		return shore == REED_PORT + Vector2i.RIGHT
+	return HARBORS.values().has(water) or ferry.outward.get(shore, Vector2.ZERO) == Vector2(water - shore)
+
+
+func steer(d: Vector2) -> bool:
+	var canal = ferry.canal
+	if not canal.open_sea:
+		return false
+	var pos := Vector2i(host.pos / 16.)
+	var at := pos + Vector2i(d)
+	var dest: Vector2 = wu.center(at)
+	if canal.riding:
+		if patrol() and at in FLEET:
+			if host.first_contact(d):
+				hail(at)
+			return true
+		var overseas: bool = host.island_view
+		if at in STRAITS and overseas == host.YAMATAI_AREA.has_point(at):
+			if host.first_contact(d):
+				_cross_strait()
+			return true
+		# 邪马台和大陆共用底图。只有海峡能换海域，撞到其他边界时保持原位。
+		if not host.in_bounds(dest) or (overseas and not host.YAMATAI_AREA.has_point(at)):
+			if host.first_contact(d):
+				wu.quote("船家｜前方已是远海。\n再往前就迷航了，掉头吧。")
+			return true
+		if host.tile_flag(at) != 10:
+			if not at_dock(at, pos):
+				return true
+			if pos == REED_PORT and patrol() and not host.people.occupied(dest):
+				progress.ferried = true
+	elif host.tile_flag(at) == 10:
+		if not at_dock(pos, at):
+			return true
+		canal.moored = dest
+	return false
+
+
+func action() -> bool:
+	var canal = ferry.canal
+	if not canal.open_sea:
+		return false
+	var d: Vector2 = host.facing[0]
+	var at := Vector2i(host.pos / 16.) + Vector2i(d)
+	if canal.riding:
+		if patrol() and at in FLEET:
+			hail(at)
+		else:
+			ui.field.open_commands()
+		return true
+	if not at_dock(Vector2i(host.pos / 16.), at) or host.people.occupied(wu.center(at)):
+		return false
+	if patrol() and at in FLEET:
+		hail(at)
+		return true
+	canal.moored = wu.center(at)
+	canal.orientation = d
+	host.begin_party_step(canal.moored)
+	host.refresh()
+	return true
+
+
+# 沿原卡两端的海峡过图，仍在船上，方向朝向水道内侧。
+func _cross_strait():
+	var island: bool = not host.island_view
+	ui.field.s.flags.overseas = island
+	host.pos = wu.center(ISLAND if island else MAINLAND)
+	host.sync_world_view()
+	host.people.reset(host, host.maps[host.index])
+	ferry.canal.moored = host.pos
+	host.form_up(Vector2.UP, true)
+	host.facing.fill(Vector2.UP)
+	ui.field.s.steps = 0
+	ui.pending_field_key = 0
+	host.blocked_direction = Vector2.ZERO
+	host.gate_delay = .18
+	host.sfx.play(host.sfx.TRAVEL)
+	ui.soften_travel()
 	host.refresh()
 
 
-func aboard(dir: Vector2):
-	ferry.resume_at_sea(host, JIANGXIA_ROUTE, dir)
-	if boats.is_empty():
-		for general in CAPTAINS:
-			boats.append(_new_ship(general))
+# 行船相碰和面向船只按确认，都以接触的那艘船为准。取消后不保留先手。
+func hail(at: Vector2i):
+	if at == DRUM_SHIP:
+		wu.quote("军士｜西船上有鼓手！黄盖的火船都在等他下令。", _offer_raid)
+	else:
+		wu.speak(wu.chapter("04").intro, func(): wu.challenge("04"))
+
+
+func _offer_raid():
+	wu.ask("抢在鼓响前截下号令船？", wu.engage.bind("04", true), wu.quote.bind("诸葛亮｜暂且退开，莫惊动鼓手。"))
 
 
 func _new_ship(row: int) -> Sprite2D:
@@ -83,67 +199,22 @@ func _place_ship(
 
 
 func display(tilted: bool, origin: Vector2, ratio: float):
-	var outside: bool = ui.campaign.code == "00" and not host.front.wipe.hide_actors
-	var arriving: bool = wu.road.key == "mengjin" and ferry.sailing
-	# 南边是关押渡卒的船，北边是我军的栈桥。两船从靠岸到离船保持原位。
-	if outside and (arriving or wu.road.key == "yiling"):
-		var point: Vector2 = wu.center(wu.road.YILING_BANK + Vector2i.RIGHT)
-		if not ferryboat:
-			ferryboat = _new_ship(Frames.ANCHORED)
-		ferryboat.visible = Ferry.in_view(point, host.pos)
-		if ferryboat.visible:
-			_place_ship(ferryboat, point, 0, tilted, origin, ratio)
-	elif ferryboat:
-		ferryboat.hide()
-	if outside and wu.road.key in ["yiling", "nanjun"]:
-		var point: Vector2 = wu.center(wu.road.LEGS.yiling.start + Vector2i.RIGHT)
-		if not transport:
-			transport = _new_ship(0)
-		transport.visible = Ferry.in_view(point, host.pos)
-		if transport.visible:
-			_place_ship(transport, point, 0, tilted, origin, ratio, 4)
-	elif transport:
-		transport.hide()
-	for i in boats.size():
-		var ship: Sprite2D = boats[i]
-		ship.visible = (
-			progress.stage == Stage.CHIBI
-			and not progress.victory
-			and not wu.road.active
-			and not host.front.wipe.hide_actors
-			and ferry.sailing
-		)
-		if not ship.visible:
+	var outside: bool = (
+		ferry.canal.open_sea
+		and not host.front.wipe.hide_actors
+		and not host.overview
+		and host.layer_view == 0
+	)
+	if not outside or not patrol():
+		clear_fleet()
+		return
+	for i in FLEET.size():
+		var point: Vector2 = wu.center(FLEET[i])
+		if not Ferry.in_view(point, host.pos) or host.pos == point:
+			if i < boats.size():
+				boats[i].hide()
 			continue
-		_place_ship(ship, wu.center(SHIPS[i]), i, tilted, origin, ratio)
-
-
-func hint() -> String:
-	return "向南进港" if progress.victory else "与黄盖接战"
-
-
-func action():
-	if progress.victory:
-		sail_south()
-	else:
-		wu.speak(wu.chapter.intro, wu.challenge)
-
-
-func sail_south():
-	ferry.waiting = false
-	ferry.route.assign([ferry.berth])
-	ui.change(ui.Mode.SAIL)
-	host.refresh()
-
-
-func advance(dt: float):
-	# 自动给出靠岸方向，队尾也下船之后才恢复行军输入。
-	var ashore: bool = ferry.advance(host, dt, ferry.ashore)
-	if wu.road.active and wu.road.key == "chibi" and ferry.waiting:
-		wu.enter(Stage.CHIBI)
-		if not wu.archive.disk_error:
-			action()
-	elif ashore and wu.road.key == "homeward":
-		wu.report_home()
-	elif ashore:
-		wu.road.open(wu.road.leg.land if wu.road.active else "chaisang")
+		while boats.size() <= i:
+			boats.append(_new_ship(CAPTAINS[boats.size()]))
+		boats[i].show()
+		_place_ship(boats[i], point, i, tilted, origin, ratio)

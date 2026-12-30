@@ -1,5 +1,6 @@
 extends RefCounted
 ## 先写临时文件，复读验证，再替换。按地图编号存回程栈，地图目录重新排序后也可读。
+const Wu = preload("res://game/wu/wu_stages.gd")
 const Army = preload("res://game/state/army.gd")
 const EnemyBook = preload("res://game/state/enemy_book.gd")
 const Migration = preload("res://game/state/save_migration.gd")
@@ -246,6 +247,7 @@ func valid(record) -> bool:
 		return false
 	return (
 		_valid_members(state, record.at[0])
+		and Wu.valid(state)
 		and RescueParty.valid(state, record.at[0])
 		and _valid_detached_gear(state.flags)
 		and _valid_allies(state.get("ally_book", {}))
@@ -456,7 +458,7 @@ static func _decode_body(body: String) -> Dictionary:
 	return data if data is Dictionary else {}
 
 
-# 主档、共享图鉴和东征节点使用相同的校验头，结构检查和版本迁移由各自的读档逻辑负责。
+# 主档与共享图鉴使用相同的校验头，结构检查和版本迁移由各自的读档逻辑负责。
 static func read_document(file: String) -> Dictionary:
 	var payload := _payload(file)
 	if payload.is_empty():
@@ -616,6 +618,7 @@ func restore(slot: int) -> bool:
 	if record.is_empty() or not Migration.prepare_route(host, record):
 		return false
 
+	host.front.wu.reset_visit()
 	_restore_army(record.state)
 	var story = host.front.campaign
 	var old_stage: int = army.state.flags.get("chapter_two", -1)
@@ -623,8 +626,10 @@ func restore(slot: int) -> bool:
 	story.Residents.restore(army.state, story.step, record.at[0], story.roster)
 	story.recovery.restore(story, record)
 	story.roster.restore_story()
+	# 旧档的 late 在赤壁后也可能为 false，进图前按已恢复的剧情重新选曲。
+	story.sync_march_music()
 	_restore_history(record)
-	_restore_camera(record.late)
+	_restore_camera()
 
 	if restart_room:
 		story.transfer_party(story.Two.GUAN_ROOM)
@@ -658,8 +663,7 @@ func _restore_history(record: Dictionary) -> void:
 		host.history.append(Migration.history_entry(host, trail[i], next_code, i, retreat))
 
 
-func _restore_camera(late: bool) -> void:
-	host.bgm.late_chapter = late
+func _restore_camera() -> void:
 	host.noclip = false
 	host.layer_view = 0
 	host.overview = false
