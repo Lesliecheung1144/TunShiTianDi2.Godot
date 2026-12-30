@@ -153,7 +153,11 @@ void fragment(){
 		col=river(water_uv,p,time_s,fire);
 		col=mix(col,vec3(.08,.38,.47),.51*blur);
 		fire*=1.-blur*.81;
+#ifdef MOBILE_TERRAIN
+		if(fx<.5)col=world_water(p).rgb;
+#else
 		if(fx<.5)col=kind==0?world_water(p).rgb:pixel(clear_water(id),p);
+#endif
 	}else{
 		bool mud_bank=(kind==6 || kind==9) && id==102;
 		if(water_drop>.001 && (tile.b>0. || mud_bank) && fract(sample_p.y)>=.5)sample_p.y-=.5;

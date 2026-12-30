@@ -12,7 +12,16 @@ vec2 water_row(vec2 p){
 #endif
 
 vec4 world_water(vec2 p){
-#ifdef PROJECTED_WATER
+#ifdef MOBILE_TERRAIN
+	// fix5：手机路径水面完全不采样纹理。fix4 改 water_tile 采样后
+	// iOS 16.6.1 城内水面仍呈块状竖条，嫌疑在纹理采样本身
+	// （lod/导数/repeat 坐标旧 GLES 异常）。纯公式：底色近似原水色，
+	// 数学值噪声做波纹 crest，water_offset 驱动漂移。
+	float n=noise2(p*vec2(2.2,4.5)-vec2(water_offset*3.,0.));
+	float crest=smoothstep(.35,.85,n);
+	vec3 col=mix(vec3(.05,.38,.58),vec3(.34,.74,.88),crest);
+	return vec4(col,crest);
+#elif defined(PROJECTED_WATER)
 	float width=scene_pixel.x*(1.-falloff*(p.y-eye.y))/zoom;
 	vec2 dy=water_row(p);
 	vec2 uv=fract(p)-vec2(water_offset,0.);

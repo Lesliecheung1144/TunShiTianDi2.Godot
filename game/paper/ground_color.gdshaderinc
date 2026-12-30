@@ -59,15 +59,12 @@ vec3 river(vec2 p,vec2 bank_uv,float t,out float fire) {
 	vec3 src;
 	float crest;
 #ifdef MOBILE_TERRAIN
-	// fix4：所有场景水面统一走城外同款 water_tile 纯公式，
-	// 不再读 reflection 倒影图、不走 map_ink 调色板动画取色。
-#ifdef PROJECTED_WATER
-	vec4 sample_color=world_water(p);
-#else
-	vec4 sample_color=textureLod(water_tile,fract(p)-vec2(water_offset,0.),0.);
-#endif
-	src=sample_color.rgb;
-	crest=sample_color.a;
+	// fix5：手机路径水面零纹理采样，纯公式着色（见 waterline
+	// world_water）。城内/城外/低透视/正俯视全覆盖；water_tile
+	// 声明保留只为 sampler 槽位对齐与诊断条，不再采样。
+	// crest 由数学噪声生成，src 给近似原水色供下游明暗换算。
+	crest=smoothstep(.35,.85,noise2(p*vec2(2.2,4.5)-vec2(water_offset*3.,0.)));
+	src=mix(vec3(.05,.38,.58),vec3(.34,.74,.88),crest);
 #else
 	if(kind==0){
 		vec4 sample_color=world_water(p);
