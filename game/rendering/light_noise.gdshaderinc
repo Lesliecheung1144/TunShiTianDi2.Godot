@@ -47,6 +47,20 @@ float periodic_noise(vec2 p, mat2 basis, mat2 inverse_basis) {
 vec2 fold_drift(vec2 drift, mat2 basis, mat2 inverse_basis) {
 	return basis * fract(inverse_basis * drift);
 }
+
+// fix6：水面 crest 专用周期噪声。water_offset 每 4 秒 0→1 回绕，
+// fix5 用非周期 noise2 偏移，回绕瞬间图案跳变闪一下。这里 q 的
+// x 漂移总量恰为一个周期格（basis 列 (2,0)），phase=1 与 0 图案
+// 完全重合；倍频层取整数 2 同理。尺度与 fix5 等效：
+// p*vec2(2.2,4.5) 经 noise2 内 vec2(.433,.394) 缩放即 p*vec2(.953,1.773)。
+float water_crest_noise(vec2 p, float wphase) {
+	mat2 basis = mat2(vec2(2.0, 0.0), vec2(0.0, 16.0));
+	mat2 inverse_basis = mat2(vec2(0.5, 0.0), vec2(0.0, 0.0625));
+	vec2 q = p * vec2(0.953, 1.773) - vec2(wphase * 2.0, 0.0);
+	float v = (periodic_noise(q, basis, inverse_basis)
+		+ 0.48 * periodic_noise(q * 2.0 + 13.7, basis * 2.0, inverse_basis / 2.0)) / 1.48;
+	return clamp(0.5 + (v - 0.5) * 1.15, 0.0, 1.0);
+}
 #endif
 
 // 按原图像素投影。两层云沿同一风向漂移，细边略快，整小时回绕时首尾相接。

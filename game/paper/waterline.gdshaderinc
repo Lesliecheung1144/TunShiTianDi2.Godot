@@ -17,7 +17,8 @@ vec4 world_water(vec2 p){
 	// iOS 16.6.1 城内水面仍呈块状竖条，嫌疑在纹理采样本身
 	// （lod/导数/repeat 坐标旧 GLES 异常）。纯公式：底色近似原水色，
 	// 数学值噪声做波纹 crest，water_offset 驱动漂移。
-	float n=noise2(p*vec2(2.2,4.5)-vec2(water_offset*3.,0.));
+	// fix6：crest 改周期噪声，water_offset 回绕时图案首尾相接不闪。
+	float n=water_crest_noise(p,water_offset);
 	float crest=smoothstep(.35,.85,n);
 	vec3 col=mix(vec3(.05,.38,.58),vec3(.34,.74,.88),crest);
 	return vec4(col,crest);
