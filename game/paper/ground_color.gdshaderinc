@@ -61,7 +61,7 @@ vec3 river(vec2 p,vec2 bank_uv,float t,out float fire) {
 #ifdef MOBILE_TERRAIN
 	// fix5：手机路径水面零纹理采样，纯公式着色（见 waterline
 	// world_water）。城内/城外/低透视/正俯视全覆盖；water_tile
-	// 声明保留只为 sampler 槽位对齐与诊断条，不再采样。
+	// 声明保留只为 sampler 槽位对齐，不再采样。
 	// crest 由数学噪声生成，src 给近似原水色供下游明暗换算。
 	// fix6：crest 改周期噪声，water_offset 回绕时图案首尾相接不闪。
 	crest=smoothstep(.35,.85,water_crest_noise(p,water_offset));

@@ -223,20 +223,5 @@ void fragment(){
 		if(!indoor)col*=ground_gain(blur,f,grain);
 	}
 	col=ground_color(col,p,r,z,dy,slope,mask,fire);
-#ifdef MOBILE_TERRAIN
-	// fix4 诊断条（左上角，高约28屏幕像素，四块各约72像素宽）：
-	// 1 shades 原始采样 2 art 原图水格原始像素 3 plan_grid 格数据 4 water_tile。
-	// 旧系统截图若某块花/紫/条纹，即该纹理读取异常。正式版删除本段。
-	vec2 diag=FRAGCOORD.xy*scene_pixel;
-	if(diag.y<28. && diag.x<288.){
-		int blk=int(diag.x/72.);
-		vec3 d=vec3(0.);
-		if(blk==0)d=textureLod(shades,vec2(.5),0.).rgb;
-		else if(blk==1)d=texelFetch(art,ivec2(8,88),0).rgb;
-		else if(blk==2)d=texelFetch(plan_grid,textureSize(plan_grid,0)/2,0).rgb;
-		else d=textureLod(water_tile,vec2(.5),0.).rgb;
-		col=d;
-	}
-#endif
 	COLOR=vec4(blank?vec3(0.):col,1.);
 }

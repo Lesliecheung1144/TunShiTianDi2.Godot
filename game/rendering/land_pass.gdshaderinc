@@ -348,21 +348,6 @@ void fragment(){
 #endif
  if((backdrop_tile<0 && m.x<0) || ((kind==4 || kind==8) && m.x==8))c=vec3(0.);
  if(fill==-2)c=vec3(.09,.12,.16)+vec3(.04)*mod(floor(p.x/8.)+floor(p.y/8.),2.);
-#ifdef MOBILE_TERRAIN
- // fix4 诊断条（左上角，高约28屏幕像素，四块各约72像素宽）：
- // 1 reflection 原始采样 2 shades 原始采样 3 painted 原图水格原始像素 4 grid 格数据。
- // 旧系统截图若某块花/紫/条纹，即该纹理读取异常。正式版删除本段。
- vec2 diag=FRAGCOORD.xy*scene_pixel;
- if(diag.y<28. && diag.x<288.){
-  int blk=int(diag.x/72.);
-  vec3 d=vec3(0.);
-  if(blk==0)d=textureLod(reflection,vec2(.5),0.).rgb;
-  else if(blk==1)d=textureLod(shades,vec2(.5),0.).rgb;
-  else if(blk==2)d=texelFetch(painted,ivec2(8,88),0).rgb;
-  else d=texelFetch(grid,textureSize(grid,0)/2,0).rgb;
-  c=d;
- }
-#endif
  COLOR=vec4(c,1.);
 }
 
