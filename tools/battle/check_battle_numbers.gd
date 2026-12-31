@@ -217,11 +217,11 @@ func check_screen_shift(action_name: String, rush := false, quick := false, spel
 		if poses % 8 == 0:
 			first = tick
 		check(move == path[poses % 4] and tick == first + poses % 8 * hold, "FC hit path " + label)
-		if (action_name == "hit" or skill in [5, 10, 15, 47]) and not rush and not quick:
+		if not ui.hit_shake or (action_name == "hit" or skill in [5, 10, 15, 47]) and not rush and not quick:
 			ui.queue_redraw()
 			await RenderingServer.frame_post_draw
 			var scale: Vector2 = host.front.screen.scale
-			var offset := (Vector2(move) * 3. * scale).round()
+			var offset := (Vector2(move) * 3. * scale).round() if ui.hit_shake else Vector2.ZERO
 			var sky: Vector2 = stage.light.get_shader_parameter("hit_uv") * stage.size
 			check(
 				sky.is_equal_approx(offset) and stage.formation.position == base + offset,
@@ -281,6 +281,13 @@ func run():
 	for speed in [[false, true], [true, false], [true, true]]:
 		await check_screen_shift("hit", speed[0], speed[1])
 		await check_screen_shift("spell", speed[0], speed[1], 5)
+	# 仍校验原来的回放时点与单将抖动，关闭时背景、队列和面板的位移均为零。
+	ui.hit_shake = false
+	for speed in [[false, false], [false, true], [true, false], [true, true]]:
+		await check_screen_shift("hit", speed[0], speed[1])
+		await check_screen_shift("spell", speed[0], speed[1], 5)
+	for kind in ["group", "double", "reflected", "miss", "outgoing"]:
+		await check_screen_shift(kind)
 	print("BATTLE NUMBERS ", frame, " captured frames, ", failures, " failures")
 	host.queue_free()
 	await process_frame

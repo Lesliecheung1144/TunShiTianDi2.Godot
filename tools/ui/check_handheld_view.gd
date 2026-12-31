@@ -197,6 +197,8 @@ func run():
 	for dim in SIZES:
 		await render_at(dim, "title")
 	key(KEY_ENTER)
+	check(ui.title_screen.difficulty_cursor >= 0, "extra difficulty confirmation")
+	key(KEY_ENTER)
 	var intro = ui.title_screen.opening
 	for i in 2500:
 		if not intro.moving and intro.image >= 0:

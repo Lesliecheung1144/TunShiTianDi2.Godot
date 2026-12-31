@@ -94,6 +94,21 @@ func _fit_handheld() -> void:
 	centers[2] = Vector2(safe.end.x - maxf(radius + 8. * scale, 90. * scale), bottom)
 
 
+# 手机行军总览和设置共用按键间的空白。只读取实际绘制范围，不挪动摇杆或改变热区。
+func menu_space(view: Vector2) -> Rect2:
+	if not phone_view() or not safe.has_area() or handheld():
+		return Rect2()
+	var left := centers[0].x + units[0] * PAD_RADIUS * VISUAL_SCALE
+	var right := minf(
+		centers[1].x - units[1] * KEY_RADIUS * VISUAL_SCALE,
+		centers[2].x - units[2] * KEY_RADIUS * VISUAL_SCALE
+	)
+	# 自定义键可拖到任意位置。两侧不再构成空白时，沿用安全区，不能把菜单挤成一条。
+	if right - left < view.y * .65 or left > view.x * .48 or right < view.x * .52:
+		return safe
+	return Rect2(left, safe.position.y, right - left, safe.size.y)
+
+
 func _fit_custom() -> void:
 	var bounds := safe.grow_individual(0., -BAR_BOTTOM * ui_scale(), 0., 0.)
 	for i in 3:
