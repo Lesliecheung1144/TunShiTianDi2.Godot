@@ -1,12 +1,12 @@
 # 《吞食天地 II · 诸葛孔明传》HD-2D iOS 版（未签名 IPA）
 
-> 本仓库是上游 [Quantum-Links/TunShiTianDi2.Godot](https://github.com/Quantum-Links/TunShiTianDi2.Godot)（作者：林克斯）的 iOS 编译 fork，同步上游 1.1.1（增强 AI 版），仅添加 iOS 适配，不修改玩法、剧情与数值。非官方同人作品，请勿商用。
+> 本仓库是上游 [Quantum-Links/TunShiTianDi2.Godot](https://github.com/Quantum-Links/TunShiTianDi2.Godot)（作者：林克斯）的 iOS 编译 fork，同步上游 1.1.2（三档难度合并版），仅添加 iOS 适配，不修改玩法、剧情与数值。非官方同人作品，请勿商用。
 
 ## 选包下载
 
-当前 iOS 版同步上游 **1.1.1 增强 AI 版**，仅构建原版（完整原版画面效果），最低 iOS 14，iPhone / iPad 通用，横屏。正式 Release 发布前请以 Release 页为准。
+当前 iOS 版同步上游 **1.1.2**（原版 AI 与增强 AI 已合并为三档难度：简单沿用 FC 原版指令、困难回合开始选招、极难逐将重选，旧档默认极难，可在游戏设置中更改），最低 iOS 14，iPhone / iPad 通用，横屏。正式 Release 发布前请以 Release 页为准。
 
-低版本 iOS（15.5 / 16.6.1 已确认）原版可能出现城内水面条纹、正俯视地面消失；1.0.5 兼容版仍保留在 [v1.0.5-ios Release](https://github.com/Lesliecheung1144/TunShiTianDi2.Godot/releases/tag/v1.0.5-ios)，1.1.1 不再单独构建兼容版。
+低版本 iOS（15.5 / 16.6.1 已确认）原版可能出现城内水面条纹、正俯视地面消失；1.0.5 兼容版仍保留在 [v1.0.5-ios Release](https://github.com/Lesliecheung1144/TunShiTianDi2.Godot/releases/tag/v1.0.5-ios)，新版不再单独构建兼容版。
 
 ## 安装方式（三选一）
 
